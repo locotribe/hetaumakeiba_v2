@@ -109,6 +109,14 @@ class RaceResultFirstScraperService {
       res.corners.push({corner: th.innerText.trim(), order: td.innerText.trim()});
     }
   });
+  // [追加] ゴール板の表示の完成 Step1: ラップの表（累計の行と区間の行）の文字を集める (v.2026.12.1+26120101)
+  res.haron = [];
+  var haronRows = document.querySelectorAll('.Race_HaronTime tr.HaronTime');
+  haronRows.forEach(function(r){
+    var cells = [];
+    r.querySelectorAll('td').forEach(function(td){ cells.push(td.innerText.trim()); });
+    res.haron.push(cells);
+  });
   return JSON.stringify(res);
 })();
 ''';
@@ -200,7 +208,8 @@ class RaceResultFirstScraperService {
       horseResults: _parseHorseResults(data['horses'] as List<dynamic>? ?? []),
       refunds: _parseRefunds(data['payouts'] as List<dynamic>? ?? []),
       cornerPassages: _parseCornerPassages(data['corners'] as List<dynamic>? ?? []),
-      lapTimes: [], // 当日ページからはラップタイムは取得しない
+      // [修正] ゴール板の表示の完成 Step1: 当日ページのラップの表からも取る（以前は「当日ページからはラップタイムは取得しない」で空にしていた） (v.2026.12.1+26120101)
+      lapTimes: _parseHaronTimes(data['haron'] as List<dynamic>? ?? []),
     );
   }
 
@@ -295,6 +304,48 @@ class RaceResultFirstScraperService {
       }
     }
     return refundList;
+  }
+
+  // [追加] ゴール板の表示の完成 Step1: 当日ページのラップの表を、db.netkeiba と同じ書式（「ラップ: 12.5 - 11.1 - …」「ペース: 12.5 - 23.6 - … (35.2-35.9)」）にする (v.2026.12.1+26120101)
+  /// 当日ページのラップの表（行ごとのセルの文字）から、区間ラップの行を見つけて
+  /// db.netkeiba と同じ書式の「ラップ:」「ペース:」の2行にする。
+  /// 区間ラップの行が見つからなければ空のリストを返す。
+  static List<String> _parseHaronTimes(List<dynamic> rowsData) {
+    for (final rowData in rowsData.reversed) {
+      final cells = (rowData as List<dynamic>? ?? const [])
+          .map((c) => c.toString().trim())
+          .where((c) => c.isNotEmpty)
+          .toList();
+      if (cells.length < 2) continue;
+      final tenths = <int>[];
+      for (final c in cells) {
+        final v = double.tryParse(c);
+        if (v == null || v <= 0 || v >= 20) {
+          tenths.clear();
+          break;
+        }
+        tenths.add((v * 10).round());
+      }
+      if (tenths.length != cells.length) continue;
+
+      String fmt(int t) => (t / 10).toStringAsFixed(1);
+      final lapText = tenths.map(fmt).join(' - ');
+      var sum = 0;
+      final cumulative = <String>[];
+      for (final t in tenths) {
+        sum += t;
+        cumulative.add(fmt(sum));
+      }
+      var paceText = 'ペース: ${cumulative.join(' - ')}';
+      if (tenths.length >= 3) {
+        final first3 = tenths[0] + tenths[1] + tenths[2];
+        final n = tenths.length;
+        final last3 = tenths[n - 3] + tenths[n - 2] + tenths[n - 1];
+        paceText += ' (${fmt(first3)}-${fmt(last3)})';
+      }
+      return ['ラップ: $lapText', paceText];
+    }
+    return [];
   }
 
   /// コーナー通過順位を解析する

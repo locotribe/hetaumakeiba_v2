@@ -239,3 +239,49 @@ Future<String> generateNetkeibaRaceSearchUrlFromQuery({
 
   return buffer.toString();
 }
+// [追加] ゴール板の表示の完成 Step1: JRA 公式のレース結果ページ（JRADB）のアドレス (v.2026.12.1+26120101)
+/// JRA 公式のレース結果ページの CNAME の最後の2桁（16進）を出すための、文字ごとの重み（`/` の前の29文字）。
+/// 2023〜2026年・全10場の JRA のアドレス434個から求めた。
+const List<int> _jraRaceResultCnameWeights = [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 41, 74, 0, 0, 0, 7, 0, 49, 16, 115, 82, 181, 0, 0, 0, 0, 24, 123, 90, 189,
+];
+const int _jraRaceResultCnameBase = 55;
+
+/// JRA 公式のレース結果ページの CNAME（例: pw01sde1008202604010820261003/AF）を生成します。
+/// [raceId] netkeiba の12桁のレースID（年4・場2・回2・日2・R2）、[date] 開催日。
+/// 形は `pw01sde10{場2}{年4}{回2}{日2}{R2}{開催年月日8}/{チェック2桁}`。
+/// 中央の race_id（場 01〜10）でないときは null を返します。
+String? generateJraRaceResultCname({
+  required String raceId,
+  required DateTime date,
+}) {
+  if (!RegExp(r'^\d{12}$').hasMatch(raceId)) return null;
+  final year = raceId.substring(0, 4);
+  final venue = raceId.substring(4, 6);
+  final kai = raceId.substring(6, 8);
+  final day = raceId.substring(8, 10);
+  final race = raceId.substring(10, 12);
+  final venueNo = int.parse(venue);
+  if (venueNo < 1 || venueNo > 10) return null;
+  final ymd = '${date.year.toString().padLeft(4, '0')}'
+      '${date.month.toString().padLeft(2, '0')}'
+      '${date.day.toString().padLeft(2, '0')}';
+  final body = 'pw01sde10$venue$year$kai$day$race$ymd';
+  if (body.length != _jraRaceResultCnameWeights.length) return null;
+  var sum = _jraRaceResultCnameBase;
+  for (int i = 0; i < body.length; i++) {
+    sum += _jraRaceResultCnameWeights[i] * body.codeUnitAt(i);
+  }
+  final check = (sum % 256).toRadixString(16).toUpperCase().padLeft(2, '0');
+  return '$body/$check';
+}
+
+/// JRA 公式のレース結果ページのURLを生成します。作れないときは null を返します。
+String? generateJraRaceResultUrl({
+  required String raceId,
+  required DateTime date,
+}) {
+  final cname = generateJraRaceResultCname(raceId: raceId, date: date);
+  if (cname == null) return null;
+  return 'https://www.jra.go.jp/JRADB/accessS.html?CNAME=$cname';
+}

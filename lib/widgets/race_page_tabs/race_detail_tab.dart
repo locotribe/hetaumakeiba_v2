@@ -6,6 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:hetaumakeiba_v2/models/race_result_model.dart';
 import 'package:hetaumakeiba_v2/models/race_data.dart';
 import 'package:hetaumakeiba_v2/utils/gate_color_utils.dart';
+// [追加] ゴール板の表示の完成 Step1: もう一方の馬場（馬場状態ページと同じ判定）と、JRA 公式の結果ページでのレコードを読むため (v.2026.12.1+26120101)
+import 'package:hetaumakeiba_v2/db/repositories/track_condition_repository.dart';
+import 'package:hetaumakeiba_v2/services/jra_record_checker.dart';
+import 'package:hetaumakeiba_v2/utils/track_constants.dart';
 
 class RaceDetailTab extends StatelessWidget {
   final String raceId;
@@ -84,12 +88,17 @@ class RaceDetailTab extends StatelessWidget {
           const SizedBox(height: 12),
 
           // ゴール板の描画
-          _buildFinishLine(
-            context,
-            raceResult!.horseResults,
-            raceResult!.cornerPassages.isNotEmpty ? raceResult!.cornerPassages.last : '',
-            isLeft: isLeftDirection,
-            isRight: isRightDirection,
+          // [修正] ゴール板の表示の完成 Step1: もう一方の馬場とレコードを DB から読んでから渡す（読み終わるまでは今までどおり） (v.2026.12.1+26120101)
+          FutureBuilder<_BoardExtras>(
+            future: _loadBoardExtras(),
+            builder: (context, snapshot) => _buildFinishLine(
+              context,
+              raceResult!.horseResults,
+              raceResult!.cornerPassages.isNotEmpty ? raceResult!.cornerPassages.last : '',
+              isLeft: isLeftDirection,
+              isRight: isRightDirection,
+              extras: snapshot.data,
+            ),
           ),
 
           // ラップタイムの描画
@@ -522,7 +531,8 @@ class RaceDetailTab extends StatelessWidget {
   }
 
   /// ゴール板（固定ラインとパララックススクロール＋上がりテロップ＋電光掲示板）
-  Widget _buildFinishLine(BuildContext context, List<HorseResult> sortedHorses, String lastCornerPassage, {required bool isLeft, required bool isRight}) {
+  // [修正] ゴール板の表示の完成 Step1: DB から読んだ値（もう一方の馬場・レコード）を受け取る (v.2026.12.1+26120101)
+  Widget _buildFinishLine(BuildContext context, List<HorseResult> sortedHorses, String lastCornerPassage, {required bool isLeft, required bool isRight, _BoardExtras? extras}) {
     double screenWidth = MediaQuery.of(context).size.width - 32;
     // 画面の20% か、掲示板の幅(155)＋余白(15)＝170px のうち、大きい方をゴール線の位置にする
     double lineOffset = math.max(screenWidth * 0.2, 170.0);
@@ -623,6 +633,17 @@ class RaceDetailTab extends StatelessWidget {
       final match = RegExp(r'ダ[^\:]*\:\s*(良|稍重|重|不良)').firstMatch(raceResult!.raceInfo);
       if (match != null) dirtCondition = match.group(1) ?? "良";
     }
+    // [追加] ゴール板の表示の完成 Step1: 当日用の結果の書式（「15:40発走 / 芝2400m 左 C / 良 / …」）も読む。そのレースの馬場はレース結果の値を使う (v.2026.12.1+26120101)
+    if (raceResult != null) {
+      final today = _parseTodayCondition(raceResult!.raceInfo);
+      if (today != null) {
+        if (today.surface == '芝' && turfCondition == "--") turfCondition = today.condition;
+        if (today.surface == 'ダ' && dirtCondition == "--") dirtCondition = today.condition;
+      }
+    }
+    // [追加] ゴール板の表示の完成 Step1: レース結果に無い方の馬場は、馬場状態ページと同じ判定（その日の含水率）で埋める (v.2026.12.1+26120101)
+    if (turfCondition == "--" && extras?.turfCondition != null) turfCondition = extras!.turfCondition!;
+    if (dirtCondition == "--" && extras?.dirtCondition != null) dirtCondition = extras!.dirtCondition!;
 
     // ▼ 新規修正: ラップタイム配列から3F・4Fを正確に計算する
     String time4FCalc = "--";
@@ -678,6 +699,8 @@ class RaceDetailTab extends StatelessWidget {
         time: sortedHorses.isNotEmpty ? sortedHorses.first.time : "--",
         time4F: time4FCalc, // 計算した4Fタイム
         time3F: time3FCalc, // 計算した3Fタイム（馬の上がりではなくレースラップから）
+        // [追加] ゴール板の表示の完成 Step1: 勝ちタイムがレコード（JRA 公式の結果ページ）なら掲示板に「レコード」 (v.2026.12.1+26120101)
+        isRecord: extras?.isRecord ?? false,
       ),
     );
     // ==========================================
@@ -767,6 +790,67 @@ class RaceDetailTab extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  // [追加] ゴール板の表示の完成 Step1: もう一方の馬場（馬場状態ページと同じ判定）を DB から、レコードかを JRA 公式の結果ページから読む (v.2026.12.1+26120101)
+  /// ゴール板に出す、レース結果に無い値を読む。
+  /// 馬場状態は馬場状態ページ（track_condition_card.dart）と同じく、その日の含水率の大きい方から判定する。
+  /// レコードは JRA 公式のレース結果ページの着差の欄で見る（JraRecordChecker）。読めないものは null / false。
+  Future<_BoardExtras> _loadBoardExtras() async {
+    final result = raceResult;
+    if (result == null) return const _BoardExtras();
+    String? turf;
+    String? dirt;
+    bool isRecord = false;
+    try {
+      final record = await TrackConditionRepository()
+          .getTrackConditionForRace(raceId: raceId, raceDate: result.raceDate);
+      if (record != null && raceId.length >= 6) {
+        final venueCode = raceId.substring(4, 6);
+        final maxTurf = math.max(record.moistureTurfGoal ?? 0.0, record.moistureTurf4c ?? 0.0);
+        final maxDirt = math.max(record.moistureDirtGoal ?? 0.0, record.moistureDirt4c ?? 0.0);
+        if (maxTurf > 0) {
+          final c = TrackConstants.evaluateTrackCondition(venueCode, '芝', maxTurf);
+          if (c != '不明') turf = c;
+        }
+        if (maxDirt > 0) {
+          final c = TrackConstants.evaluateTrackCondition(venueCode, 'ダ', maxDirt);
+          if (c != '不明') dirt = c;
+        }
+      }
+    } catch (e) {
+      debugPrint('RaceDetailTab: 馬場状態の読み込みに失敗 ($raceId): $e');
+    }
+    if (result.horseResults.any((h) => h.rank == '1')) {
+      isRecord = await JraRecordChecker.isRecord(raceId: raceId, raceDate: result.raceDate) ?? false;
+    }
+    return _BoardExtras(turfCondition: turf, dirtCondition: dirt, isRecord: isRecord);
+  }
+
+  // [追加] ゴール板の表示の完成 Step1: 当日用の結果の書式から、そのレースの馬場と状態を読む (v.2026.12.1+26120101)
+  /// 「15:40発走 / 芝2400m 左 C / 良 / 直線：中横風」のように、`/` で区切った中で
+  /// 「芝」か「ダ」で始まり「m」を含むかたまりの次のかたまりが 良・稍重・重・不良 なら返す。
+  /// 障害（「障」で始まる）や読めないときは null。
+  static ({String surface, String condition})? _parseTodayCondition(String raceInfo) {
+    final parts = raceInfo.split('/').map((p) => p.trim()).toList();
+    for (int i = 0; i + 1 < parts.length; i++) {
+      final p = parts[i];
+      if (!p.contains('m')) continue;
+      final String surface;
+      if (p.startsWith('芝')) {
+        surface = '芝';
+      } else if (p.startsWith('ダ')) {
+        surface = 'ダ';
+      } else {
+        continue;
+      }
+      final next = parts[i + 1];
+      if (next == '良' || next == '稍重' || next == '重' || next == '不良') {
+        return (surface: surface, condition: next);
+      }
+      return null;
+    }
+    return null;
   }
 
   /// ラップタイムのUI表示
@@ -928,6 +1012,15 @@ class RaceDetailTab extends StatelessWidget {
 // ==========================================
 // ▼ 新規追加: 電光掲示板風ウィジェット（レイアウト再調整版）
 // ==========================================
+// [追加] ゴール板の表示の完成 Step1: DB から読んだ、ゴール板に出す値（もう一方の馬場・レコード） (v.2026.12.1+26120101)
+class _BoardExtras {
+  final String? turfCondition; // 馬場状態ページと同じ判定の芝の状態（無ければ null）
+  final String? dirtCondition; // 馬場状態ページと同じ判定のダートの状態（無ければ null）
+  final bool isRecord; // 勝ちタイムがレコードか（JRA 公式の結果ページ）
+
+  const _BoardExtras({this.turfCondition, this.dirtCondition, this.isRecord = false});
+}
+
 class RaceResultBoard extends StatelessWidget {
   final String location;
   final String raceNumber;
@@ -938,6 +1031,8 @@ class RaceResultBoard extends StatelessWidget {
   final String time;
   final String time4F;
   final String time3F;
+  // [追加] ゴール板の表示の完成 Step1: レコードのとき、タイムの上の灰色の枠に「レコード」 (v.2026.12.1+26120101)
+  final bool isRecord;
 
   const RaceResultBoard({
     super.key,
@@ -950,6 +1045,8 @@ class RaceResultBoard extends StatelessWidget {
     this.time = "1.32.3",
     this.time4F = "46.7",
     this.time3F = "34.9",
+    // [追加] ゴール板の表示の完成 Step1: レコードかどうか（初期値は false） (v.2026.12.1+26120101)
+    this.isRecord = false,
   });
 
   @override
@@ -1143,6 +1240,11 @@ class RaceResultBoard extends StatelessWidget {
                   width: 50,
                   height: 18,
                   color: const Color(0xFF222222),
+                  // [追加] ゴール板の表示の完成 Step1: レコードのときだけ赤字で「レコード」 (v.2026.12.1+26120101)
+                  alignment: Alignment.center,
+                  child: isRecord
+                      ? const Text("レコード", style: TextStyle(color: Colors.redAccent, fontSize: 10, fontWeight: FontWeight.bold, height: 1.0))
+                      : null,
                 ),
               ],
             ),
