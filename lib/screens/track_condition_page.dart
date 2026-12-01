@@ -23,6 +23,8 @@ class _TrackConditionPageState extends State<TrackConditionPage> {
   final TrackConditionRepository _trackConditionRepo = TrackConditionRepository();
   // [修正] 会場名をキーに、同一開催の全履歴リストを保持するよう変更（トレンドグラフ表示用） (v.2026.7.28+26072809)
   Map<String, List<TrackConditionRecord>> _meetingRecords = {};
+  // [追加] 会場名をキーに、JRA のページの開催の回次（第N回）を持つ。公開待ちのカードに出す (v.2026.12.2+26120208)
+  Map<String, int> _meetingKai = {};
   bool _isSyncing = false;
   bool _needsCloudSync = false;
   String _lastUpdatedTime = "--:--";
@@ -86,36 +88,44 @@ class _TrackConditionPageState extends State<TrackConditionPage> {
         _lastUpdatedTime = DateFormat('HH:mm').format(lastDate);
       }
 
-      final List<String> activeCourseNames = await TrackConditionsScraperService.getActiveCourseNames();
-      final allLatestRecords = await _trackConditionRepo.getLatestTrackConditionsForEachCourse();
-
-      // [追加] JRAのページに残った非開催会場を除くため、最新測定日が全会場の最新から4日以内の会場だけを表示する (v.2026.10.6+26100602)
+      // [修正] JRA のページの会場と回次（第N回）から開催prefix8(YYYYCCKK)を作り、その開催の値だけを取る。DB の最新の記録から回次を決めない（新しい開催の値がまだ無いとき、前の開催が出ていたため） (v.2026.12.2+26120208)
+      final activeMeetings = await TrackConditionsScraperService.getActiveMeetings();
+      final DateTime today = DateTime.now();
+      final Map<String, List<TrackConditionRecord>> historyByName = {};
+      final Map<String, int> kaiByName = {};
       final Map<String, String> latestDateByName = {};
-      for (final r in allLatestRecords) {
-        latestDateByName.putIfAbsent(_getCourseName(r.trackConditionId), () => r.date);
-      }
-      final List<String> displayCourseNames =
-          selectActiveCourseNames(activeCourseNames, latestDateByName);
-
-      // [修正] 各会場の最新レコードから開催prefix8(YYYYCCKK)を求め、同一開催の全履歴を取得するよう変更（トレンドグラフ表示用） (v.2026.7.28+26072809)
-      final Map<String, List<TrackConditionRecord>> meetingRecords = {};
-      for (var name in displayCourseNames) {
+      for (final meeting in activeMeetings) {
+        final String? courseCode = _getCourseCode(meeting.courseName);
+        if (courseCode == null) continue;
         try {
-          final latest = allLatestRecords.firstWhere(
-                  (r) => _getCourseName(r.trackConditionId) == name
-          );
-          final prefix8 = latest.trackConditionId.toString().substring(0, 8);
+          final prefix8 = meetingPrefix8(courseCode, meeting.kai, today);
           final history = await _trackConditionRepo.getTrackConditionsByMeeting(prefix8);
+          historyByName[meeting.courseName] = history;
+          kaiByName[meeting.courseName] = meeting.kai;
           if (history.isNotEmpty) {
-            meetingRecords[name] = history;
+            latestDateByName[meeting.courseName] = history.last.date;
           }
         } catch (_) {}
+      }
+
+      // [修正] JRAのページに残った非開催会場を除くため、値がある会場同士で比べ、最新測定日が最も新しい会場から4日以内の会場だけを残す。値がまだ無い会場は公開待ちとして残す (v.2026.12.2+26120208)
+      final List<String> namesWithData =
+          historyByName.keys.where((name) => latestDateByName.containsKey(name)).toList();
+      final Set<String> activeNamesWithData =
+          selectActiveCourseNames(namesWithData, latestDateByName).toSet();
+      final Map<String, List<TrackConditionRecord>> meetingRecords = {};
+      for (final entry in historyByName.entries) {
+        if (entry.value.isEmpty || activeNamesWithData.contains(entry.key)) {
+          meetingRecords[entry.key] = entry.value;
+        }
       }
 
       if (mounted) {
         setState(() {
           _needsCloudSync = needsSync;
           _meetingRecords = meetingRecords;
+          // [追加] 公開待ちのカードに出す回次 (v.2026.12.2+26120208)
+          _meetingKai = kaiByName;
           _isSyncing = false;
         });
       }
@@ -193,15 +203,37 @@ class _TrackConditionPageState extends State<TrackConditionPage> {
     );
   }
 
-  String _getCourseName(int id) {
-    String idStr = id.toString();
-    if (idStr.length < 6) return "不明";
-    String cc = idStr.substring(4, 6);
-    final Map<String, String> codes = {
-      '01': '札幌', '02': '函館', '03': '福島', '04': '新潟', '05': '東京',
-      '06': '中山', '07': '中京', '08': '京都', '09': '阪神', '10': '小倉',
+  // [修正] 馬場IDから会場名を出す処理は使わなくなったので、会場名から会場コード（馬場IDの5〜6桁目）を返す処理に替える。わからない会場は null (v.2026.12.2+26120208)
+  String? _getCourseCode(String courseName) {
+    const Map<String, String> codes = {
+      '札幌': '01', '函館': '02', '福島': '03', '新潟': '04', '東京': '05',
+      '中山': '06', '中京': '07', '京都': '08', '阪神': '09', '小倉': '10',
     };
-    return codes[cc] ?? "他";
+    return codes[courseName];
+  }
+
+  // [追加] その開催の測定値がまだ無い会場のカード。会場名と「まだ公開されていません」だけを出す (v.2026.12.2+26120208)
+  Widget _buildPendingCard(String courseName, int kai) {
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+      elevation: 4,
+      color: const Color(0xFF1E1E1E),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('$courseName競馬場', style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 12),
+            Text(
+              kai > 0 ? '第$kai回$courseName競馬の測定値はまだ公開されていません' : 'この開催の測定値はまだ公開されていません',
+              style: const TextStyle(color: Colors.white70, fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -288,14 +320,20 @@ class _TrackConditionPageState extends State<TrackConditionPage> {
               onRefresh: _handleRefresh,
               child: Builder(
                 builder: (context) {
-                  // [修正] Mapの値(開催ごとの履歴リスト)を順序保持のままリスト化してカードへ渡す (v.2026.7.28+26072809)
-                  final meetingHistories = _meetingRecords.values.toList();
+                  // [修正] JRA のページの会場の順のまま、値がある開催はカード、まだ無い開催は公開待ちのカードを出す。カードは会場名をキーにする (v.2026.12.2+26120208)
+                  final courseNames = _meetingRecords.keys.toList();
                   return ListView.builder(
                     padding: const EdgeInsets.symmetric(vertical: 8.0),
-                    itemCount: meetingHistories.length,
+                    itemCount: courseNames.length,
                     itemBuilder: (context, index) {
+                      final courseName = courseNames[index];
+                      final history = _meetingRecords[courseName]!;
+                      if (history.isEmpty) {
+                        return _buildPendingCard(courseName, _meetingKai[courseName] ?? 0);
+                      }
                       return TrackConditionCard(
-                        meetingHistory: meetingHistories[index],
+                        key: ValueKey(courseName),
+                        meetingHistory: history,
                         lastUpdatedTime: _lastUpdatedTime,
                       );
                     },

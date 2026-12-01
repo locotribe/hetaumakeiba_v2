@@ -35,3 +35,18 @@ List<String> selectActiveCourseNames(
           newest.difference(dates[name]!).inDays <= maxLagDays)
       .toList();
 }
+
+// [追加] JRA の馬場ページの開催（会場コードと第N回）から、馬場IDの先頭8桁（年・場・回）を作る (v.2026.12.2+26120208)
+
+/// 会場コード [courseCode]（2桁）と回次 [kai] から、馬場IDの先頭8桁（YYYYCCKK）を返す。
+/// 年は [today] の年。ただし年をまたぐ開催のずれを直す:
+/// 12月に第1回が出ていれば翌年の開催、1月に第2回以降が出ていれば前の年の開催とみなす。
+String meetingPrefix8(String courseCode, int kai, DateTime today) {
+  int year = today.year;
+  if (today.month == 12 && kai == 1) {
+    year += 1;
+  } else if (today.month == 1 && kai >= 2) {
+    year -= 1;
+  }
+  return '$year$courseCode${kai.toString().padLeft(2, '0')}';
+}

@@ -329,8 +329,9 @@ class TrackConditionsScraperService {
   }
 
   /// 現在JRA公式サイトで公開されている（開催中の）競馬場名リストを取得します
-  static Future<List<String>> getActiveCourseNames() async {
-    List<String> activeCourses = [];
+  // [修正] 会場名に加えて開催の回次（第N回）も返す。馬場状態ページがその開催の値だけを出すため (v.2026.12.2+26120208)
+  static Future<List<({String courseName, int kai})>> getActiveMeetings() async {
+    final List<({String courseName, int kai})> activeMeetings = [];
     final headers = {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36',
     };
@@ -350,18 +351,20 @@ class TrackConditionsScraperService {
           var doc = parser.parse(body);
 
           String fullText = doc.body?.text ?? "";
-          final bodyRegex = RegExp(r'第\s*\d+\s*回\s*(.+?)\s*競馬');
+          // [修正] 回次（第N回）も読む (v.2026.12.2+26120208)
+          final bodyRegex = RegExp(r'第\s*(\d+)\s*回\s*(.+?)\s*競馬');
           final bodyMatch = bodyRegex.firstMatch(fullText);
 
           if (bodyMatch != null) {
-            String courseName = bodyMatch.group(1)!.trim();
-            if (!activeCourses.contains(courseName)) {
-              activeCourses.add(courseName);
+            final int kai = int.parse(bodyMatch.group(1)!);
+            final String courseName = bodyMatch.group(2)!.trim();
+            if (!activeMeetings.any((m) => m.courseName == courseName)) {
+              activeMeetings.add((courseName: courseName, kai: kai));
             }
           }
         }
       } catch (_) {}
     }
-    return activeCourses;
+    return activeMeetings;
   }
 }

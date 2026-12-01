@@ -19,7 +19,6 @@ import 'package:hetaumakeiba_v2/screens/tablet/tablet_schedule_wrapper_page.dart
 import 'package:hetaumakeiba_v2/screens/track_condition_page.dart';
 import 'package:hetaumakeiba_v2/screens/user_settings_page.dart';
 import 'package:hetaumakeiba_v2/services/local_auth_service.dart';
-import 'package:hetaumakeiba_v2/widgets/track_condition_ticker.dart';
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
