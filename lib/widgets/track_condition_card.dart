@@ -22,6 +22,25 @@ class TrackConditionCard extends StatefulWidget {
 
 class _TrackConditionCardState extends State<TrackConditionCard> {
   ChartType _currentChartType = ChartType.cushion;
+  // [追加] グラフでタップして選んだ日（meetingHistory の位置）。null は最新の日。ページやアプリを開き直すと最新に戻る (v.2026.12.2+26120207)
+  int? _selectedIndex;
+
+  // [追加] 履歴が読み直されたら最新の日に戻す (v.2026.12.2+26120207)
+  @override
+  void didUpdateWidget(covariant TrackConditionCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.meetingHistory, widget.meetingHistory)) {
+      _selectedIndex = null;
+    }
+  }
+
+  // [追加] カード上部に出す日の位置（選んだ日。選んでいなければ最新の日） (v.2026.12.2+26120207)
+  int get _displayIndex {
+    final int last = widget.meetingHistory.length - 1;
+    final int? selected = _selectedIndex;
+    if (selected == null || selected < 0 || selected > last) return last;
+    return selected;
+  }
 
   String _getCourseName(int id) {
     String idStr = id.toString();
@@ -76,59 +95,28 @@ class _TrackConditionCardState extends State<TrackConditionCard> {
     final record = widget.meetingHistory[index];
     final parts = record.date.split('-');
     final dateStr = parts.length == 3 ? '${parts[1]}/${parts[2]}' : record.date;
-    final venueCode = _getVenueCode(record.trackConditionId);
-    Widget content;
-    const dateStyle = TextStyle(color: Colors.white54, fontSize: 10);
-
-    if (_currentChartType == ChartType.cushion) {
-      final val = record.cushionValue;
-      final eval = val != null ? TrackConstants.getCushionEvaluation(val) : '-';
-      content = Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(dateStr, style: dateStyle),
-          const SizedBox(height: 2),
-          Text(val?.toStringAsFixed(1) ?? '-', style: const TextStyle(color: Colors.greenAccent, fontSize: 10, fontFamily: 'monospace')),
-          Text('($eval)', style: const TextStyle(color: Colors.white70, fontSize: 9)),
-        ],
-      );
-    } else if (_currentChartType == ChartType.turfMoisture) {
-      final gVal = record.moistureTurfGoal;
-      final cVal = record.moistureTurf4c;
-      final gEval = gVal != null ? TrackConstants.evaluateTrackCondition(venueCode, '芝', gVal) : '-';
-      final cEval = cVal != null ? TrackConstants.evaluateTrackCondition(venueCode, '芝', cVal) : '-';
-      content = Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(dateStr, style: dateStyle),
-          const SizedBox(height: 2),
-          Text(gVal != null ? '${gVal.toStringAsFixed(1)}% $gEval' : '-', style: const TextStyle(color: Colors.greenAccent, fontSize: 10, fontFamily: 'monospace')),
-          Text(cVal != null ? '${cVal.toStringAsFixed(1)}% $cEval' : '-', style: TextStyle(color: Colors.green.shade400, fontSize: 10, fontFamily: 'monospace')),
-        ],
-      );
-    } else {
-      final gVal = record.moistureDirtGoal;
-      final cVal = record.moistureDirt4c;
-      final gEval = gVal != null ? TrackConstants.evaluateTrackCondition(venueCode, 'ダ', gVal) : '-';
-      final cEval = cVal != null ? TrackConstants.evaluateTrackCondition(venueCode, 'ダ', cVal) : '-';
-      content = Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(dateStr, style: dateStyle),
-          const SizedBox(height: 2),
-          Text(gVal != null ? '${gVal.toStringAsFixed(1)}% $gEval' : '-', style: const TextStyle(color: Colors.orangeAccent, fontSize: 10, fontFamily: 'monospace')),
-          Text(cVal != null ? '${cVal.toStringAsFixed(1)}% $cEval' : '-', style: TextStyle(color: Colors.deepOrange.shade300, fontSize: 10, fontFamily: 'monospace')),
-        ],
-      );
-    }
-    return SideTitleWidget(axisSide: meta.axisSide, space: 4, child: content);
+    // [修正] 日付の下の数値・評価は出さない（その日の値はタップしてカード上部に出す）。カード上部に出している日は白の太字にする (v.2026.12.2+26120207)
+    final bool isDisplayed = index == _displayIndex;
+    return SideTitleWidget(
+      axisSide: meta.axisSide,
+      space: 4,
+      child: Text(
+        dateStr,
+        style: TextStyle(
+          color: isDisplayed ? Colors.white : Colors.white54,
+          fontSize: 10,
+          fontWeight: isDisplayed ? FontWeight.bold : FontWeight.normal,
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     if (widget.meetingHistory.isEmpty) return const SizedBox.shrink();
 
-    final latestRecord = widget.meetingHistory.last;
+    // [修正] カード上部（会場名の行の日付・芝/ダの馬場状態・クッション値・含水率）は、グラフで選んだ日の値を出す。選んでいなければ最新の日 (v.2026.12.2+26120207)
+    final latestRecord = widget.meetingHistory[_displayIndex];
     final courseName = _getCourseName(latestRecord.trackConditionId);
     final jpWeekday = _getJapaneseWeekday(latestRecord.weekDay);
     final dateFull = latestRecord.date.replaceAll("-", "/");
@@ -209,7 +197,8 @@ class _TrackConditionCardState extends State<TrackConditionCard> {
                   ],
                 ),
               const SizedBox(height: 16),
-              SizedBox(height: 200, child: _buildChart()),
+              // [修正] 日付の下の数値・評価をやめた分（下のラベル欄 60→22）だけ低くする。線の部分の高さ（140）は変えない (v.2026.12.2+26120207)
+              SizedBox(height: 162, child: _buildChart()),
             ]
           ],
         ),
@@ -249,13 +238,15 @@ class _TrackConditionCardState extends State<TrackConditionCard> {
     final interval = _getInterval(minY, maxY);
     List<LineChartBarData> lineBarsData = [];
 
+    // [修正] カード上部に出している日の点を少し大きくする（半径 3→5） (v.2026.12.2+26120207)
+    final int displayIndex = _displayIndex;
     if (_currentChartType == ChartType.cushion) {
-      lineBarsData.add(LineChartBarData(spots: spots1, isCurved: false, color: Colors.greenAccent, barWidth: 2, isStrokeCapRound: true, dotData: FlDotData(show: true, getDotPainter: (spot, percent, barData, index) => FlDotCirclePainter(radius: 3, color: Colors.greenAccent, strokeWidth: 0))));
+      lineBarsData.add(LineChartBarData(spots: spots1, isCurved: false, color: Colors.greenAccent, barWidth: 2, isStrokeCapRound: true, dotData: FlDotData(show: true, getDotPainter: (spot, percent, barData, index) => FlDotCirclePainter(radius: index == displayIndex ? 5 : 3, color: Colors.greenAccent, strokeWidth: 0))));
     } else {
       Color c1 = _currentChartType == ChartType.turfMoisture ? Colors.greenAccent : Colors.orangeAccent;
       Color c2 = _currentChartType == ChartType.turfMoisture ? Colors.green.shade400 : Colors.deepOrange.shade300;
-      lineBarsData.add(LineChartBarData(spots: spots1, isCurved: false, color: c1, barWidth: 2, isStrokeCapRound: true, dotData: FlDotData(show: true, getDotPainter: (spot, percent, barData, index) => FlDotCirclePainter(radius: 3, color: c1, strokeWidth: 0))));
-      lineBarsData.add(LineChartBarData(spots: spots2, isCurved: false, color: c2, barWidth: 2, isStrokeCapRound: true, dashArray: [4, 4], dotData: FlDotData(show: true, getDotPainter: (spot, percent, barData, index) => FlDotCirclePainter(radius: 3, color: c2, strokeWidth: 0))));
+      lineBarsData.add(LineChartBarData(spots: spots1, isCurved: false, color: c1, barWidth: 2, isStrokeCapRound: true, dotData: FlDotData(show: true, getDotPainter: (spot, percent, barData, index) => FlDotCirclePainter(radius: index == displayIndex ? 5 : 3, color: c1, strokeWidth: 0))));
+      lineBarsData.add(LineChartBarData(spots: spots2, isCurved: false, color: c2, barWidth: 2, isStrokeCapRound: true, dashArray: [4, 4], dotData: FlDotData(show: true, getDotPainter: (spot, percent, barData, index) => FlDotCirclePainter(radius: index == displayIndex ? 5 : 3, color: c2, strokeWidth: 0))));
     }
 
     // [修正] 6地点以下は横スクロールなしで全地点を表示。7地点以上は6地点分の幅を1画面として横スクロール表示 (v.2026.12.2+26120206)
@@ -307,7 +298,8 @@ class _TrackConditionCardState extends State<TrackConditionCard> {
         titlesData: FlTitlesData(
           show: true,
           rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)), topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-          bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, reservedSize: 60, interval: 1, getTitlesWidget: _bottomTitleWidgets)),
+          // [修正] 下のラベルは日付1行だけにしたので欄の高さを 60→22 にする（_buildFixedYAxis の bottomReserved と同じ値） (v.2026.12.2+26120207)
+          bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, reservedSize: 22, interval: 1, getTitlesWidget: _bottomTitleWidgets)),
           // [修正] 横スクロール時はY軸ラベルをチャート外(固定側)に表示するため非表示にする (v.2026.11.17+26111702)
           leftTitles: showLeftTitles
               ? AxisTitles(sideTitles: SideTitles(showTitles: true, interval: interval, reservedSize: 36, getTitlesWidget: (value, meta) => Text(value.toStringAsFixed(1), style: const TextStyle(color: Colors.white54, fontSize: 10), textAlign: TextAlign.center)))
@@ -315,14 +307,29 @@ class _TrackConditionCardState extends State<TrackConditionCard> {
         ),
         gridData: FlGridData(show: true, drawVerticalLine: false, horizontalInterval: interval, getDrawingHorizontalLine: (value) => const FlLine(color: Colors.white10, strokeWidth: 1)),
         borderData: FlBorderData(show: true, border: Border(bottom: const BorderSide(color: Colors.white24, width: 1), left: showLeftTitles ? const BorderSide(color: Colors.white24, width: 1) : BorderSide.none, right: BorderSide.none, top: BorderSide.none)),
-        lineTouchData: LineTouchData(touchTooltipData: LineTouchTooltipData(getTooltipColor: (touchedSpot) => Colors.black87, getTooltipItems: (touchedSpots) => touchedSpots.map((spot) => LineTooltipItem(spot.y.toStringAsFixed(1), TextStyle(color: spot.bar.color ?? Colors.white, fontWeight: FontWeight.bold))).toList())),
+        // [修正] 吹き出しはやめる。タップを離した位置に横方向でいちばん近い日を選び、その日の値をカード上部に出す。横スクロールのドラッグでは選ばない (v.2026.12.2+26120207)
+        lineTouchData: LineTouchData(
+          handleBuiltInTouches: false,
+          touchSpotThreshold: 10000.0,
+          touchCallback: (FlTouchEvent event, LineTouchResponse? response) {
+            if (event is! FlTapUpEvent) return;
+            final spots = response?.lineBarSpots;
+            if (spots == null || spots.isEmpty) return;
+            final int index = spots.first.x.round();
+            if (index < 0 || index >= widget.meetingHistory.length) return;
+            setState(() {
+              _selectedIndex = index;
+            });
+          },
+        ),
       ),
     );
   }
 
   // [修正] 横スクロール時に画面左へ固定表示するY軸ラベル (v.2026.11.17+26111702)
   Widget _buildFixedYAxis(double minY, double maxY, double interval) {
-    const double bottomReserved = 60.0; // bottomTitlesのreservedSizeと一致させてプロット領域の高さを合わせる
+    // [修正] 下のラベル欄の高さを 60→22 にしたのに合わせる (v.2026.12.2+26120207)
+    const double bottomReserved = 22.0; // bottomTitlesのreservedSizeと一致させてプロット領域の高さを合わせる
     return LayoutBuilder(
       builder: (context, constraints) {
         final double plotHeight = math.max(0.0, constraints.maxHeight - bottomReserved);
