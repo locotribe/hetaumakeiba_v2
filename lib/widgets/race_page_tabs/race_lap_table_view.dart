@@ -21,11 +21,20 @@ class RaceLapTableView extends StatefulWidget {
   /// 引っ張ってレース結果を取り直したときに呼ぶ（レースページの結果を差し替える）
   final ValueChanged<RaceResult>? onRaceResultUpdated;
 
+  // [追加] 各馬ラップ（JRA公式PDF） Step5: ポジションマップで取り込んだときもラップ表を読み直すため (v.2026.12.2+26120204)
+  /// 各馬ラップを取り込んだあとに呼ぶ（ポジションマップにも読み直させる）
+  final VoidCallback? onLapsSaved;
+
+  /// この数が変わったら、保存済みの各馬ラップを読み直す
+  final int lapsRevision;
+
   const RaceLapTableView({
     super.key,
     required this.raceId,
     this.raceResult,
     this.onRaceResultUpdated,
+    this.onLapsSaved,
+    this.lapsRevision = 0,
   });
 
   @override
@@ -47,6 +56,13 @@ class _RaceLapTableViewState extends State<RaceLapTableView> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  // [追加] 各馬ラップ（JRA公式PDF） Step5: ポジションマップで取り込んだら読み直す (v.2026.12.2+26120204)
+  @override
+  void didUpdateWidget(covariant RaceLapTableView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.lapsRevision != widget.lapsRevision) _load();
   }
 
   Future<void> _load() async {
@@ -72,6 +88,8 @@ class _RaceLapTableViewState extends State<RaceLapTableView> {
     await _load();
     switch (outcome.result) {
       case JraLapFetchResult.saved:
+        // [追加] 各馬ラップ（JRA公式PDF） Step5: ポジションマップにも読み直させる (v.2026.12.2+26120204)
+        widget.onLapsSaved?.call();
         _showMessage('各馬ラップを取り込みました（${outcome.okCount}/${outcome.finisherCount}頭）');
         break;
       case JraLapFetchResult.alreadySaved:

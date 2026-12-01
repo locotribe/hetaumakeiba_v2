@@ -12,6 +12,8 @@ import 'package:hetaumakeiba_v2/services/jra_record_checker.dart';
 import 'package:hetaumakeiba_v2/utils/track_constants.dart';
 // [追加] 各馬ラップ（JRA公式PDF） Step4: ラップ表の画面 (v.2026.12.2+26120203)
 import 'package:hetaumakeiba_v2/widgets/race_page_tabs/race_lap_table_view.dart';
+// [追加] 各馬ラップ（JRA公式PDF） Step5: ポジションマップの画面 (v.2026.12.2+26120204)
+import 'package:hetaumakeiba_v2/widgets/race_page_tabs/race_position_map_view.dart';
 
 // [追加] 各馬ラップ（JRA公式PDF） Step4: タブの一番上のアイコンで「今の表示」と「ラップ表」を切り替える（ポジションマップは Step5 で足す） (v.2026.12.2+26120203)
 class RaceDetailTab extends StatefulWidget {
@@ -35,7 +37,14 @@ class RaceDetailTab extends StatefulWidget {
 }
 
 class _RaceDetailTabState extends State<RaceDetailTab> {
-  int _view = 0; // 0: 今の表示 / 1: ラップ表
+  // [修正] 各馬ラップ（JRA公式PDF） Step5: ポジションマップを真ん中に足した (v.2026.12.2+26120204)
+  int _view = 0; // 0: 今の表示 / 1: ポジションマップ / 2: ラップ表
+  // [追加] 各馬ラップ（JRA公式PDF） Step5: どちらかの画面で取り込んだら、もう一方にも読み直させるための数 (v.2026.12.2+26120204)
+  int _lapsRevision = 0;
+
+  void _onLapsSaved() {
+    if (mounted) setState(() => _lapsRevision++);
+  }
 
   Widget _viewButton(int index, IconData icon, String label) {
     final selected = _view == index;
@@ -69,7 +78,11 @@ class _RaceDetailTabState extends State<RaceDetailTab> {
             children: [
               _viewButton(0, Icons.flag_outlined, '今の表示'),
               const SizedBox(width: 8),
-              _viewButton(1, Icons.table_chart_outlined, 'ラップ表'),
+              // [追加] 各馬ラップ（JRA公式PDF） Step5: ポジションマップのアイコン (v.2026.12.2+26120204)
+              _viewButton(1, Icons.show_chart, 'ポジションマップ'),
+              const SizedBox(width: 8),
+              // [修正] 各馬ラップ（JRA公式PDF） Step5: ラップ表は 1 → 2 (v.2026.12.2+26120204)
+              _viewButton(2, Icons.table_chart_outlined, 'ラップ表'),
             ],
           ),
         ),
@@ -82,10 +95,21 @@ class _RaceDetailTabState extends State<RaceDetailTab> {
                 raceResult: widget.raceResult,
                 predictionHorses: widget.predictionHorses,
               ),
+              // [追加] 各馬ラップ（JRA公式PDF） Step5: ポジションマップ (v.2026.12.2+26120204)
+              RacePositionMapView(
+                raceId: widget.raceId,
+                raceResult: widget.raceResult,
+                onRaceResultUpdated: widget.onRaceResultUpdated,
+                onLapsSaved: _onLapsSaved,
+                lapsRevision: _lapsRevision,
+              ),
               RaceLapTableView(
                 raceId: widget.raceId,
                 raceResult: widget.raceResult,
                 onRaceResultUpdated: widget.onRaceResultUpdated,
+                // [追加] 各馬ラップ（JRA公式PDF） Step5: 取り込んだらポジションマップにも読み直させる (v.2026.12.2+26120204)
+                onLapsSaved: _onLapsSaved,
+                lapsRevision: _lapsRevision,
               ),
             ],
           ),
