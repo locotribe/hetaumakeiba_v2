@@ -383,6 +383,9 @@ class DbProvider {
 
     // [追加] 出走の意味 調教の行 Step3: 近況の表 (v.2026.10.24+26102403)
     await _createHorseConditionPostsTable(db);
+
+    // [追加] 各馬ラップ（JRA公式PDF） Step1: JRA の各馬ラップと取得の状態の表 (v.2026.12.2+26120201)
+    await _createJraLapTables(db);
   }
 
   // [修正] マイグレーション失敗時にエラーを握りつぶさず、rethrowで上位へ伝播させるよう全catchブロックを修正 (v.13.40.3)
@@ -728,6 +731,15 @@ class DbProvider {
         rethrow;
       }
     }
+    // [追加] 各馬ラップ（JRA公式PDF） Step1: JRA の各馬ラップと取得の状態の表を足す (v.2026.12.2+26120201)
+    if (oldVersion < 24) {
+      try {
+        await _createJraLapTables(db);
+      } catch (e) {
+        debugPrint('Migration error (v23->v24): $e');
+        rethrow;
+      }
+    }
   }
 
   Future<void> _createNetkeibaTrainingTables(Database db) async {
@@ -795,6 +807,38 @@ class DbProvider {
         body       TEXT NOT NULL,
         fetched_at TEXT NOT NULL,
         PRIMARY KEY (horse_id, posted_at, seq)
+      )
+    ''');
+  }
+
+  // [追加] 各馬ラップ（JRA公式PDF） Step1: JRA 公式の各馬ラップ（1レース×1頭）と、レースごとの取得の状態 (v.2026.12.2+26120201)
+  Future<void> _createJraLapTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${DbConstants.tableHorseRaceLaps}(
+        race_id         TEXT NOT NULL,
+        horse_number    TEXT NOT NULL,
+        horse_id        TEXT NOT NULL,
+        finish_rank     INTEGER NOT NULL,
+        distances       TEXT NOT NULL,
+        laps            TEXT NOT NULL,
+        first_max_speed REAL,
+        last_max_speed  REAL,
+        check_ok        INTEGER NOT NULL,
+        source          TEXT NOT NULL,
+        pdf_url         TEXT NOT NULL,
+        fetched_at      TEXT NOT NULL,
+        PRIMARY KEY (race_id, horse_number)
+      )
+    ''');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_horse_race_laps_horse_id ON ${DbConstants.tableHorseRaceLaps}(horse_id)');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${DbConstants.tableJraLapFetchStatus}(
+        race_id    TEXT PRIMARY KEY,
+        state      TEXT NOT NULL,
+        tries      INTEGER NOT NULL,
+        checked_at TEXT NOT NULL,
+        note       TEXT NOT NULL
       )
     ''');
   }

@@ -2,8 +2,8 @@
 
 class DbConstants {
   static const String dbName = 'hetaumakeiba_v2.db';
-  // [修正] 出走の意味 調教の行 Step3: v22→v23（近況の表 horse_condition_posts を追加） (v.2026.10.24+26102403)
-  static const int dbVersion = 23;
+  // [修正] 各馬ラップ（JRA公式PDF） Step1: v23→v24（JRA の各馬ラップ horse_race_laps と取得の状態 jra_lap_fetch_status を追加） (v.2026.12.2+26120201)
+  static const int dbVersion = 24;
 
   // --- Tables ---
   static const String tableQrData = 'qr_data';
@@ -36,6 +36,9 @@ class DbConstants {
   static const String tableEntryMeaningCache = 'entry_meaning_cache';
   // [追加] 出走の意味 調教の行 Step3: netkeiba の近況の投稿 (v.2026.10.24+26102403)
   static const String tableHorseConditionPosts = 'horse_condition_posts';
+  // [追加] 各馬ラップ（JRA公式PDF） Step1: JRA 公式の各馬ラップと、レースごとの取得の状態 (v.2026.12.2+26120201)
+  static const String tableHorseRaceLaps = 'horse_race_laps';
+  static const String tableJraLapFetchStatus = 'jra_lap_fetch_status';
 
   // --- Common Columns ---
   static const String colId = 'id';

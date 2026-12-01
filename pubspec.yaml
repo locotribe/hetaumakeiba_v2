@@ -2,7 +2,7 @@ name: hetaumakeiba_v2
 description: "競馬予想と馬券データ管理アプリ"
 publish_to: 'none'
 
-version: 2026.12.1+26120101
+version: 2026.12.2+26120201
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -62,6 +62,9 @@ dependencies:
   responsive_framework: ^1.2.0
   crypto: ^3.0.3
   vector_math: ^2.1.4
+  # [追加] 各馬ラップ（JRA公式PDF） Step1: PDF の写真から数字を読む（端末内の OCR）と、写真の切り出し (v.2026.12.2+26120201)
+  google_mlkit_text_recognition: ^0.16.0
+  image: ^4.5.4
 
 dev_dependencies:
   flutter_test:
