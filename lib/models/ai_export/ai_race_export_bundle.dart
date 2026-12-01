@@ -3,6 +3,8 @@
 
 import 'package:hetaumakeiba_v2/models/horse_performance_model.dart';
 import 'package:hetaumakeiba_v2/models/horse_past_race_extra_model.dart';
+// [追加] 各馬ラップ（JRA公式PDF） 追加データへの出力: JRA 公式の各馬ラップ (v.2026.12.2+26120205)
+import 'package:hetaumakeiba_v2/models/horse_race_lap_model.dart';
 import 'package:hetaumakeiba_v2/models/netkeiba_training_model.dart';
 import 'package:hetaumakeiba_v2/models/horse_profile_model.dart';
 import 'package:hetaumakeiba_v2/models/horse_speed_index_model.dart';
@@ -87,6 +89,9 @@ class AiHorseData {
   // [追加] AI分析データ 馬柱4列: 過去走ごとのレース結果のコース表記（例「芝右 外1600m / 天候 : 晴 / …」。レース結果をアプリに取り込んだ走だけ）。キー=過去走のraceId (v.2026.11.22+26112201)
   final Map<String, String> pastRaceInfoByRaceId;
 
+  // [追加] 各馬ラップ（JRA公式PDF） 追加データへの出力: 過去走ごとの JRA 公式の各馬ラップ（答え合わせに通ったものだけ）。キー=過去走のraceId (v.2026.12.2+26120205)
+  final Map<String, HorseRaceLap> jraLapsByRaceId;
+
   const AiHorseData({
     required this.horseId,
     required this.performance,
@@ -100,6 +105,8 @@ class AiHorseData {
     this.pastTrackByRaceId = const {},
     this.pastNotesByRaceId = const {},
     this.pastRaceInfoByRaceId = const {},
+    // [追加] 各馬ラップ（JRA公式PDF） 追加データへの出力 (v.2026.12.2+26120205)
+    this.jraLapsByRaceId = const {},
   });
 }
 

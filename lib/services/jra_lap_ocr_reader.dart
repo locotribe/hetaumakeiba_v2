@@ -65,6 +65,15 @@ class JraLapOcrReader {
     return v;
   }
 
+  // [追加] 各馬ラップ（JRA公式PDF） 最高速度の読み直し: マス1つの写真を読み、最高速度（50〜75）として読めればその値 (v.2026.12.2+26120205)
+  Future<double?> readSpeedCell(String pngPath) async {
+    final recognized = await _recognizer.processImage(InputImage.fromFilePath(pngPath));
+    final v = JraLapTableBuilder.parseDecimal(recognized.text.replaceAll(RegExp(r'\s'), ''),
+        allowBareDigits: true);
+    if (v == null || !JraLapTableBuilder.isSpeed(v)) return null;
+    return v;
+  }
+
   /// 写真（JPEG）から表を読む。[expectedTotals] は行ごと（着順の順）の走破タイム（秒）。
   /// 表が組み立てられなければ null。
   Future<JraLapTable?> readTable(
@@ -116,12 +125,46 @@ class JraLapOcrReader {
         debugPrint('JraLapOcrReader: 合計が合わない行を読み直し ${recheck.length ~/ table.columnCount} 行');
         await _rereadCells(jpeg, table, recheck, dir.path, workName, created, keepOld: true);
       }
+      // [追加] 各馬ラップ（JRA公式PDF） 最高速度の読み直し: 読めなかった最高速度のマスを切り出して読み直す (v.2026.12.2+26120205)
+      await _rereadSpeeds(jpeg, table, dir.path, workName, created);
       return table;
     } finally {
       for (final f in created) {
         try {
           if (await f.exists()) await f.delete();
         } catch (_) {}
+      }
+    }
+  }
+
+  // [追加] 各馬ラップ（JRA公式PDF） 最高速度の読み直し: 前半・後半の最高速度が空のマスを切り出して読み直す（区間ラップと同じ白黒・2倍） (v.2026.12.2+26120205)
+  Future<void> _rereadSpeeds(Uint8List jpeg, JraLapTable table, String dirPath, String workName,
+      List<File> created) async {
+    final targets = <List<int>>[]; // [行, 0=前半 / 1=後半]
+    final rects = <List<int>>[];
+    for (int r = 0; r < table.rowCount; r++) {
+      for (final last in [false, true]) {
+        final value = last ? table.lastSpeeds[r] : table.firstSpeeds[r];
+        if (value != null) continue;
+        final rect = table.speedCellRect(r, last: last);
+        if (rect == null) continue;
+        targets.add([r, last ? 1 : 0]);
+        rects.add([rect.left.round(), rect.top.round(), rect.width.round(), rect.height.round()]);
+      }
+    }
+    if (targets.isEmpty) return;
+    debugPrint('JraLapOcrReader: 最高速度の読み直し ${targets.length} マス');
+    final pngs = await compute(_cropCellsToPng, _CropRequest(jpeg, rects));
+    for (int i = 0; i < targets.length && i < pngs.length; i++) {
+      final file = File('$dirPath/jra_lap_${workName}_speed_$i.png');
+      await file.writeAsBytes(pngs[i], flush: true);
+      created.add(file);
+      final v = await readSpeedCell(file.path);
+      if (v == null) continue;
+      if (targets[i][1] == 1) {
+        table.lastSpeeds[targets[i][0]] = v;
+      } else {
+        table.firstSpeeds[targets[i][0]] = v;
       }
     }
   }

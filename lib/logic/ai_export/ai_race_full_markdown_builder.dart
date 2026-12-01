@@ -7,6 +7,8 @@ import 'package:hetaumakeiba_v2/models/race_data.dart';
 import 'package:hetaumakeiba_v2/models/ai_export/ai_race_export_bundle.dart';
 import 'package:hetaumakeiba_v2/models/horse_performance_model.dart';
 import 'package:hetaumakeiba_v2/models/track_conditions_model.dart';
+// [追加] 各馬ラップ（JRA公式PDF） 追加データへの出力 (v.2026.12.2+26120205)
+import 'package:hetaumakeiba_v2/models/horse_race_lap_model.dart';
 import 'package:hetaumakeiba_v2/logic/ai_export/ai_prize_summary.dart';
 import 'package:hetaumakeiba_v2/logic/earned_prize_calculator.dart';
 import 'package:hetaumakeiba_v2/utils/track_constants.dart';
@@ -67,6 +69,7 @@ String formatAiExportedAt(DateTime t) {
 // [修正] AI分析データ 馬柱4列: 資料の読み方の「馬柱の各列」を今の17列に合わせて書き直した (v.2026.11.22+26112201)
 // [修正] AI分析データ 馬柱4列 Step2: コースの「外」の無い表記が内回りであることと、含水率の桁、調教の行末の「→ 次走」の説明を足した (v.2026.11.22+26112202)
 // [修正] AI分析データ 馬柱の小さな修正: ペースの「(-)」、「(含○%)」が芝のゴール前の値であること、pakara にも「→ 次走」が付くこと、取消・除外の注記の説明を足した (v.2026.11.22+26112204)
+// [修正] 各馬ラップ（JRA公式PDF） 追加データへの出力: 資料の読み方に「個別ラップ」（JRA と netkeiba の違い・前半3F・上がり3F・最高速度）の説明を足した (v.2026.12.2+26120205)
 String _aiInstructionHeader() {
   return '''# この資料の使い方（AIへの依頼）
 
@@ -83,6 +86,7 @@ String _aiInstructionHeader() {
 - 馬柱の用語: 性齢の セ=せん馬。着順に数字以外が入ることがある（取=取消、除=除外、中=競走中止、失=失格）。タイム(着差) の着差は勝ち馬との秒差で、1着は2着との差をマイナスで書く。通過は各コーナーの順位を-で区切ったもの（左が最初のコーナー）。上り3F は最後の600mの時計。
 - 調教の用語: 追切場所は 栗坂/美坂=栗東/美浦の坂路、ＣＷ=栗東のウッドチップコース、南Ｗ=美浦の南ウッドチップコース、芝=芝コース、ダ=ダートコース、Ｐ=ポリトラック。脚色は 馬也=馬なり（追わずに走らせる）、強め=少し追う、一杯=目一杯に追う、仕掛=ゴール前などで追い出す。評価は A＞B＞C＞D。併せ馬の「先着」「併入」「遅れ」は一緒に走った馬との比較で、秒数はその差。「一番時計」はその日その場所でいちばん速い時計。
 - 馬場の用語: 馬場状態は 良＜稍重＜重＜不良 の順に水分が多い。クッション値は芝の反発の強さで、JRAの目安は 7未満=軟らかめ、7〜8=やや軟らかめ、8〜10=標準、10〜12=やや硬め、12以上=硬め。含水率(%)はゴール前(G)と4コーナー(4C)の値で、高いほど湿っている（芝とダートで値の幅が違う）。
+- 個別ラップ（粒度「全部」のときだけ）: 過去走での、その馬の200mごとのタイム（秒。スタートから順）。200mで割り切れない距離は最初の区間が短い。「（JRA）」はJRA公式の値（JRAが各馬の位置を計測して公開したもの。GⅠなど公開されたレースだけ）で、前半3F（最初の600m。最初の区間が200mでない距離は出さない）・上がり3F（最後の600m）と、最高速度（そのレースの前半・後半それぞれで出した最も速い速度。km/h。読めなかった値は「-」）も付く。「（netkeiba）」はnetkeibaが独自に計測した値で、JRAの値とは少し違うことがある。末尾の括弧（加速戦・瞬発戦・持続戦・均衡戦・前残り戦）はnetkeibaによるレースの流れの分類で、その馬ではなくレース全体のもの。
 - 通算獲得賞金: 過去成績の賞金列の合計（中央＋地方。外国は含まない）。JRAの収得賞金（クラス判定用）とは別の値。
 - デビュー: その馬の戦績でいちばん古い走（日付 開催 レース名（距離・頭数）/ 着順 / 馬体重）。戦績が無ければ「-」。生年月日は「血統詳細」の「誕生」にあり、今回やデビューのときの月齢はそこから数える。
 - コース情報: 周長・区間の距離（スタートからのm）・標高。標高はコースデータ上の相対値(m)で、勾配は区間内の平均。
@@ -452,9 +456,16 @@ void _renderHorse(
     for (final r in _take(perf, pastLimit)) {
       final ex = d?.extrasByRaceId[r.raceId];
       final laps = ex?.individualLaps;
-      if (laps != null && laps.isNotEmpty) {
+      // [修正] 各馬ラップ（JRA公式PDF） 追加データへの出力: JRA 公式の各馬ラップがある走は「（JRA）」で JRA の値と前半3F・上がり3F・最高速度を出し、
+      // それ以外は「（netkeiba）」を付ける (v.2026.12.2+26120205)
+      final jra = d?.jraLapsByRaceId[r.raceId];
+      final raceType = ex?.lapRaceType != null ? '（${ex!.lapRaceType}）' : '';
+      if (jra != null && jra.laps.isNotEmpty) {
         lapLines.add(
-            '- ${_cell(_t(r.date))} ${_cell(_t(r.raceName))}: 個別ラップ ${laps.map((e) => _d(e)).join('-')}${ex?.lapRaceType != null ? '（${ex!.lapRaceType}）' : ''}');
+            '- ${_cell(_t(r.date))} ${_cell(_t(r.raceName))}: 個別ラップ（JRA） ${_jraLapDetail(jra)}$raceType');
+      } else if (laps != null && laps.isNotEmpty) {
+        lapLines.add(
+            '- ${_cell(_t(r.date))} ${_cell(_t(r.raceName))}: 個別ラップ（netkeiba） ${laps.map((e) => _d(e)).join('-')}$raceType');
       }
     }
     if (lapLines.isNotEmpty) {
@@ -900,4 +911,20 @@ String _prizeLine(List<HorseRaceRecord> performance) {
     return '- 通算獲得賞金: -（賞金のある走なし／成績${summary.totalRuns}件）';
   }
   return '- 通算獲得賞金: ${formatAiPrizeMan(summary.totalThousandYen)}万円（賞金のある${summary.runsWithPrize}走／成績${summary.totalRuns}件）';
+}
+
+// [追加] 各馬ラップ（JRA公式PDF） 追加データへの出力: JRA の各馬ラップの1行の中身。
+// 例「13.3-11.8-…-11.8 / 前半3F 36.9・上がり3F 34.4 / 最高速度 前半62.8・後半65.1km/h」。
+// 前半3F は最初の区間が200mの距離だけ。最高速度は読めなかった側を「-」にし、両方無ければ出さない (v.2026.12.2+26120205)
+String _jraLapDetail(HorseRaceLap lap) {
+  final parts = <String>[lap.laps.map((e) => e.toStringAsFixed(1)).join('-')];
+  final threeF = <String>[
+    if (lap.first3f != null) '前半3F ${lap.first3f!.toStringAsFixed(1)}',
+    if (lap.last3f != null) '上がり3F ${lap.last3f!.toStringAsFixed(1)}',
+  ];
+  if (threeF.isNotEmpty) parts.add(threeF.join('・'));
+  if (lap.firstMaxSpeed != null || lap.lastMaxSpeed != null) {
+    parts.add('最高速度 前半${lap.firstMaxSpeed?.toStringAsFixed(1) ?? '-'}・後半${lap.lastMaxSpeed?.toStringAsFixed(1) ?? '-'}km/h');
+  }
+  return parts.join(' / ');
 }

@@ -39,6 +39,10 @@ class JraLapTable {
   final List<double?> firstSpeeds;
   final List<double?> lastSpeeds;
 
+  // [追加] 各馬ラップ（JRA公式PDF） 最高速度の読み直し: 前半・後半の最高速度の列の横の位置。見つからなければ null (v.2026.12.2+26120205)
+  final double? firstSpeedX;
+  final double? lastSpeedX;
+
   const JraLapTable({
     required this.columnX,
     required this.rowY,
@@ -47,6 +51,8 @@ class JraLapTable {
     required this.laps,
     required this.firstSpeeds,
     required this.lastSpeeds,
+    this.firstSpeedX,
+    this.lastSpeedX,
   });
 
   int get rowCount => rowY.length;
@@ -57,6 +63,15 @@ class JraLapTable {
     final w = columnPitch * 0.8;
     final h = rowPitch * 0.7;
     return OcrCellRect(columnX[column] - w / 2, rowY[row] - h / 2, w, h);
+  }
+
+  // [追加] 各馬ラップ（JRA公式PDF） 最高速度の読み直し: 最高速度のマスの位置。数字はマスの上半分にあり（下は「km/h」）、
+  // 行の中心から 0.45 行上 〜 0.05 行下を切り出す。[last] が true なら後半。列の位置が分からなければ null (v.2026.12.2+26120205)
+  OcrCellRect? speedCellRect(int row, {required bool last}) {
+    final x = last ? lastSpeedX : firstSpeedX;
+    if (x == null) return null;
+    final w = columnPitch * 0.8;
+    return OcrCellRect(x - w / 2, rowY[row] - rowPitch * 0.45, w, rowPitch * 0.5);
   }
 }
 
@@ -225,33 +240,30 @@ class JraLapTableBuilder {
       }
     }
 
-    // 5. 最高速度: 行ごとに右側の 50〜75 の数。2つあれば左が前半・右が後半
+    // [修正] 各馬ラップ（JRA公式PDF） 最高速度の読み直し: 最高速度は表の右端の2列。上がり4F（50.0 秒以上の馬）も 50〜75 に入るので、
+    // 「行の右側の 50〜75 の数が2つ」では決めず、右端の2列の位置を先に決めて、その位置の数だけを使う (v.2026.12.2+26120205)
     final speedRows = List.generate(rowCount, (_) => <OcrToken>[]);
     for (final t in speedTokens) {
       if (t.cx <= columnX.last) continue;
       final r = rowOf(t.cy);
       if (r != null) speedRows[r].add(t);
     }
-    final pairs = speedRows.where((l) => l.length == 2).toList();
+    // 2つ以上ある行の、右から2番目を前半・一番右を後半の列とする（位置は中央値）
+    final pairs = speedRows.where((l) => l.length >= 2).map((l) => [...l]..sort((p, q) => p.cx.compareTo(q.cx))).toList();
     double? leftX, rightX;
     if (pairs.isNotEmpty) {
-      leftX = _median(pairs.map((l) => math.min(l[0].cx, l[1].cx)).toList());
-      rightX = _median(pairs.map((l) => math.max(l[0].cx, l[1].cx)).toList());
+      leftX = _median(pairs.map((l) => l[l.length - 2].cx).toList());
+      rightX = _median(pairs.map((l) => l.last.cx).toList());
     }
     final firstSpeeds = List<double?>.filled(rowCount, null);
     final lastSpeeds = List<double?>.filled(rowCount, null);
-    for (int r = 0; r < rowCount; r++) {
-      final l = speedRows[r]..sort((p, q) => p.cx.compareTo(q.cx));
-      if (l.length == 2) {
-        firstSpeeds[r] = speedValues[l[0]];
-        lastSpeeds[r] = speedValues[l[1]];
-      } else if (l.length == 1 && leftX != null && rightX != null) {
-        final t = l.single;
-        if ((t.cx - leftX).abs() <= (t.cx - rightX).abs()) {
-          firstSpeeds[r] = speedValues[t];
-        } else {
-          lastSpeeds[r] = speedValues[t];
-        }
+    if (leftX != null && rightX != null) {
+      final tolerance = columnPitch * 0.45;
+      for (int r = 0; r < rowCount; r++) {
+        final firsts = speedRows[r].where((t) => (t.cx - leftX!).abs() <= tolerance).toList();
+        final lasts = speedRows[r].where((t) => (t.cx - rightX!).abs() <= tolerance).toList();
+        if (firsts.length == 1) firstSpeeds[r] = speedValues[firsts.single];
+        if (lasts.length == 1) lastSpeeds[r] = speedValues[lasts.single];
       }
     }
 
@@ -263,6 +275,9 @@ class JraLapTableBuilder {
       laps: laps,
       firstSpeeds: firstSpeeds,
       lastSpeeds: lastSpeeds,
+      // [追加] 各馬ラップ（JRA公式PDF） 最高速度の読み直し: 最高速度の列の位置 (v.2026.12.2+26120205)
+      firstSpeedX: leftX,
+      lastSpeedX: rightX,
     );
   }
 }

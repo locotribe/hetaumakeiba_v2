@@ -155,7 +155,9 @@ class JraLapService {
     final status = await repo.getFetchStatus(raceId);
     if (!force && status?.state == JraLapFetchState.done) {
       final saved = await repo.getForRace(raceId);
-      if (saved.isNotEmpty && saved.every((l) => l.checkOk)) {
+      // [修正] 各馬ラップ（JRA公式PDF） 最高速度の読み直し: 最高速度が空の馬がいるときも取り直す（前の版で上がり4F が 50 秒以上の馬の速度が空になっていたため） (v.2026.12.2+26120205)
+      if (saved.isNotEmpty &&
+          saved.every((l) => l.checkOk && l.firstMaxSpeed != null && l.lastMaxSpeed != null)) {
         return JraLapFetchOutcome(JraLapFetchResult.alreadySaved,
             savedCount: saved.length, okCount: saved.length, finisherCount: finishers.length);
       }

@@ -4,6 +4,9 @@
 
 import 'package:hetaumakeiba_v2/db/repositories/horse_repository.dart';
 import 'package:hetaumakeiba_v2/db/repositories/horse_past_race_extra_repository.dart';
+// [追加] 各馬ラップ（JRA公式PDF） 追加データへの出力: JRA 公式の各馬ラップを読む (v.2026.12.2+26120205)
+import 'package:hetaumakeiba_v2/db/repositories/horse_race_lap_repository.dart';
+import 'package:hetaumakeiba_v2/models/horse_race_lap_model.dart';
 import 'package:hetaumakeiba_v2/db/repositories/netkeiba_training_repository.dart';
 import 'package:hetaumakeiba_v2/db/repositories/horse_speed_index_repository.dart';
 import 'package:hetaumakeiba_v2/db/repositories/horse_simulation_params_repository.dart';
@@ -99,6 +102,8 @@ Future<TrackRainInput?> _defaultTrackRainLoader({
 class AiRaceDataCollector {
   final HorseRepository _horseRepository;
   final HorsePastRaceExtraRepository _extraRepository;
+  // [追加] 各馬ラップ（JRA公式PDF） 追加データへの出力 (v.2026.12.2+26120205)
+  final HorseRaceLapRepository _jraLapRepository;
   final NetkeibaTrainingRepository _trainingRepository;
   final HorseSpeedIndexRepository _speedIndexRepository;
   final HorseSimulationParamsRepository _simParamsRepository;
@@ -119,6 +124,8 @@ class AiRaceDataCollector {
   AiRaceDataCollector({
     HorseRepository? horseRepository,
     HorsePastRaceExtraRepository? extraRepository,
+    // [追加] 各馬ラップ（JRA公式PDF） 追加データへの出力 (v.2026.12.2+26120205)
+    HorseRaceLapRepository? jraLapRepository,
     NetkeibaTrainingRepository? trainingRepository,
     HorseSpeedIndexRepository? speedIndexRepository,
     HorseSimulationParamsRepository? simParamsRepository,
@@ -136,6 +143,8 @@ class AiRaceDataCollector {
     DateTime Function()? now,
   })  : _horseRepository = horseRepository ?? HorseRepository(),
         _extraRepository = extraRepository ?? HorsePastRaceExtraRepository(),
+        // [追加] 各馬ラップ（JRA公式PDF） 追加データへの出力 (v.2026.12.2+26120205)
+        _jraLapRepository = jraLapRepository ?? HorseRaceLapRepository(),
         _trainingRepository =
             trainingRepository ?? NetkeibaTrainingRepository(),
         _speedIndexRepository =
@@ -174,6 +183,8 @@ class AiRaceDataCollector {
   }) async {
     final performanceByHorse = <String, List<HorseRaceRecord>>{};
     final extrasByHorse = <String, Map<String, HorsePastRaceExtra>>{};
+    // [追加] 各馬ラップ（JRA公式PDF） 追加データへの出力: 馬ID → 過去走のraceId → JRA 公式の各馬ラップ (v.2026.12.2+26120205)
+    final jraLapsByHorse = <String, Map<String, HorseRaceLap>>{};
     final sessionsByHorse = <String, List<NetkeibaTrainingSession>>{};
     final profileByHorse = <String, HorseProfile>{};
     final trainingTimesByHorse = <String, List<TrainingTimeModel>>{};
@@ -200,6 +211,12 @@ class AiRaceDataCollector {
       }.toList();
       extrasByHorse[horseId] =
           await _extraRepository.getForHorse(horseId, raceIds);
+      // [追加] 各馬ラップ（JRA公式PDF） 追加データへの出力: 戦績にある走の JRA 公式の各馬ラップ。答え合わせに通らなかったもの（区間を読み違えている）は出さない (v.2026.12.2+26120205)
+      final jraLaps = await _jraLapRepository.getForHorse(horseId);
+      jraLapsByHorse[horseId] = {
+        for (final rid in raceIds)
+          if (jraLaps[rid] != null && jraLaps[rid]!.checkOk) rid: jraLaps[rid]!,
+      };
 
       // [追加] T4a: 各過去走の raceId 先頭10桁で馬場を照合（既取得はキャッシュ流用）
       final pastTrack = <String, TrackConditionRecord>{};
@@ -390,6 +407,8 @@ class AiRaceDataCollector {
       pastTrackByHorse: pastTrackByHorse,
       // [追加] AI分析データ 馬柱4列 (v.2026.11.22+26112201)
       pastRaceInfoByHorse: pastRaceInfoByHorse,
+      // [追加] 各馬ラップ（JRA公式PDF） 追加データへの出力 (v.2026.12.2+26120205)
+      jraLapsByHorse: jraLapsByHorse,
       // [追加] 過去レースの印・メモ Step1 (v.2026.10.12+26101203)
       pastNotesByHorse: pastNotesByHorse,
       pastRaceMemos: pastRaceMemos,
@@ -475,6 +494,8 @@ class AiRaceDataCollector {
     Map<String, AiPastRaceMemo> pastRaceMemos = const {},
     // [追加] AI分析データ 馬柱4列: 過去走のレース結果のコース表記（キー: 馬ID → 過去走のraceId） (v.2026.11.22+26112201)
     Map<String, Map<String, String>> pastRaceInfoByHorse = const {},
+    // [追加] 各馬ラップ（JRA公式PDF） 追加データへの出力: JRA 公式の各馬ラップ（キー: 馬ID → 過去走のraceId） (v.2026.12.2+26120205)
+    Map<String, Map<String, HorseRaceLap>> jraLapsByHorse = const {},
   }) {
     final horses = <AiHorseData>[];
     for (final horseId in horseIds) {
@@ -497,6 +518,8 @@ class AiRaceDataCollector {
               entry.key: entry.value,
         },
         pastRaceInfoByRaceId: pastRaceInfoByHorse[horseId] ?? const {},
+        // [追加] 各馬ラップ（JRA公式PDF） 追加データへの出力 (v.2026.12.2+26120205)
+        jraLapsByRaceId: jraLapsByHorse[horseId] ?? const {},
       ));
     }
     return AiRaceExportBundle(
