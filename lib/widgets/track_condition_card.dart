@@ -69,7 +69,9 @@ class _TrackConditionCardState extends State<TrackConditionCard> {
   }
 
   Widget _bottomTitleWidgets(double value, TitleMeta meta) {
-    int index = value.toInt();
+    // [修正] 両端の余白の位置（整数でない値）にはラベルを出さない (v.2026.12.2+26120206)
+    if ((value - value.roundToDouble()).abs() > 0.001) return const SizedBox.shrink();
+    int index = value.round();
     if (index < 0 || index >= widget.meetingHistory.length) return const SizedBox.shrink();
     final record = widget.meetingHistory[index];
     final parts = record.date.split('-');
@@ -256,19 +258,26 @@ class _TrackConditionCardState extends State<TrackConditionCard> {
       lineBarsData.add(LineChartBarData(spots: spots2, isCurved: false, color: c2, barWidth: 2, isStrokeCapRound: true, dashArray: [4, 4], dotData: FlDotData(show: true, getDotPainter: (spot, percent, barData, index) => FlDotCirclePainter(radius: 3, color: c2, strokeWidth: 0))));
     }
 
-    // [修正] 6地点以下は従来通り全幅表示。7地点以上は6地点分の幅を1画面として横スクロール表示 (v.2026.11.17+26111702)
+    // [修正] 6地点以下は横スクロールなしで全地点を表示。7地点以上は6地点分の幅を1画面として横スクロール表示 (v.2026.12.2+26120206)
+    // [修正] 左右の端の点の日付・数値・評価が切れないよう、両端の点からグラフの端まで edgeMargin の余白を取る (v.2026.12.2+26120206)
     const int maxVisiblePoints = 6;
+    const double edgeMargin = 32.0; // 両端の点からグラフの端までの幅(px)。下のラベルの半分の幅より広くする
+    const double axisWidth = 36.0; // Y軸の幅(leftTitlesのreservedSizeと同じ)
     final int count = widget.meetingHistory.length;
-
-    if (count <= maxVisiblePoints) {
-      return _buildLineChart(lineBarsData, minY, maxY, interval, showLeftTitles: true);
-    }
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        const double axisWidth = 36.0; // 固定Y軸の幅(leftTitlesのreservedSizeと同じ)
-        final double visibleWidth = math.max(0.0, constraints.maxWidth - axisWidth);
-        final double chartWidth = visibleWidth / maxVisiblePoints * count;
+        final double plotWidth = math.max(0.0, constraints.maxWidth - axisWidth);
+
+        if (count <= maxVisiblePoints) {
+          final double spacing = math.max(1.0, (plotWidth - edgeMargin * 2) / (count - 1));
+          final double marginX = edgeMargin / spacing;
+          return _buildLineChart(lineBarsData, minY, maxY, interval, -marginX, (count - 1) + marginX, showLeftTitles: true);
+        }
+
+        final double spacing = math.max(1.0, (plotWidth - edgeMargin * 2) / (maxVisiblePoints - 1));
+        final double marginX = edgeMargin / spacing;
+        final double chartWidth = spacing * (count - 1) + edgeMargin * 2;
         return Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -279,7 +288,7 @@ class _TrackConditionCardState extends State<TrackConditionCard> {
                 reverse: true, // 初期表示は最新(右端)。左へスクロールすると過去分を確認できる
                 child: SizedBox(
                   width: chartWidth,
-                  child: _buildLineChart(lineBarsData, minY, maxY, interval, showLeftTitles: false),
+                  child: _buildLineChart(lineBarsData, minY, maxY, interval, -marginX, (count - 1) + marginX, showLeftTitles: false),
                 ),
               ),
             ),
@@ -289,10 +298,11 @@ class _TrackConditionCardState extends State<TrackConditionCard> {
     );
   }
 
-  LineChart _buildLineChart(List<LineChartBarData> lineBarsData, double minY, double maxY, double interval, {required bool showLeftTitles}) {
+  // [修正] 横軸の範囲(minX〜maxX)を受け取り、両端の点の外側に余白を取れるようにする (v.2026.12.2+26120206)
+  LineChart _buildLineChart(List<LineChartBarData> lineBarsData, double minY, double maxY, double interval, double minX, double maxX, {required bool showLeftTitles}) {
     return LineChart(
       LineChartData(
-        minX: 0, maxX: (widget.meetingHistory.length - 1).toDouble(), minY: minY, maxY: maxY,
+        minX: minX, maxX: maxX, minY: minY, maxY: maxY,
         lineBarsData: lineBarsData,
         titlesData: FlTitlesData(
           show: true,
