@@ -10,6 +10,8 @@ import 'package:hetaumakeiba_v2/db/repositories/horse_repository.dart';
 import 'package:hetaumakeiba_v2/db/repositories/horse_past_race_extra_repository.dart';
 import 'package:hetaumakeiba_v2/logic/horse_laptime_parser.dart';
 import 'package:hetaumakeiba_v2/models/horse_past_race_extra_model.dart';
+// [追加] 各馬ラップ（JRA公式PDF） Step3: JRA 公式で答え合わせ済みのレースを上書きしないため (v.2026.12.2+26120203)
+import 'package:hetaumakeiba_v2/db/repositories/horse_race_lap_repository.dart';
 
 // [追加] 個別ラップ取得: 前走の個別ラップページの取得・保存（ログイン不要） (v.2026.9.23+26092304)
 class HorseLapTimeService {
@@ -42,8 +44,17 @@ class HorseLapTimeService {
         return const [];
       }
       final html = utf8.decode(response.bodyBytes, allowMalformed: true);
-      final extras = HorseLapTimeParser.parse(html, horseId,
+      final parsed = HorseLapTimeParser.parse(html, horseId,
           fetchedAt: DateTime.now().toIso8601String());
+      // [追加] 各馬ラップ（JRA公式PDF） Step3: JRA 公式の各馬ラップが答え合わせに通ったレースは、netkeiba のラップで上書きせず、レースの型（加速戦など）だけ入れる (v.2026.12.2+26120203)
+      final jraLaps = await HorseRaceLapRepository().getForHorse(horseId);
+      final extras = [
+        for (final e in parsed)
+          if (jraLaps[e.raceId]?.checkOk == true)
+            HorsePastRaceExtra(horseId: e.horseId, raceId: e.raceId, lapRaceType: e.lapRaceType)
+          else
+            e,
+      ];
       await _repository.upsertMerge(extras);
       // [追加] 個別ラップ取得Step2: 取得日時を記録（24時間は取り直さない） (v.2026.9.23+26092304)
       final prefs = await SharedPreferences.getInstance();

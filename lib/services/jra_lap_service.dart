@@ -9,6 +9,13 @@ import 'package:http/http.dart' as http;
 import 'package:hetaumakeiba_v2/logic/jra_lap/jra_lap_index_parser.dart';
 import 'package:hetaumakeiba_v2/logic/jra_lap/pdf_jpeg_extractor.dart';
 import 'package:hetaumakeiba_v2/utils/url_generator.dart';
+// [追加] 各馬ラップ（JRA公式PDF） Step3: 読み取り・答え合わせ・保存のため (v.2026.12.2+26120203)
+import 'package:hetaumakeiba_v2/db/repositories/horse_past_race_extra_repository.dart';
+import 'package:hetaumakeiba_v2/db/repositories/horse_race_lap_repository.dart';
+import 'package:hetaumakeiba_v2/logic/jra_lap/jra_lap_result_matcher.dart';
+import 'package:hetaumakeiba_v2/models/horse_race_lap_model.dart';
+import 'package:hetaumakeiba_v2/models/race_result_model.dart';
+import 'package:hetaumakeiba_v2/services/jra_lap_ocr_reader.dart';
 
 /// 一覧ページで PDF を探した結果の種類。
 enum JraLapPdfLookupState {
@@ -32,8 +39,43 @@ class JraLapPdfLookup {
   const JraLapPdfLookup(this.state, [this.pdfUrl]);
 }
 
+// [追加] 各馬ラップ（JRA公式PDF） Step3: 取り込みの結果 (v.2026.12.2+26120203)
+/// 取り込み（[JraLapService.fetchAndSave]）の結果の種類。
+enum JraLapFetchResult {
+  /// 読み取って保存した
+  saved,
+
+  /// 前に保存済み（すべて答え合わせに通っている）なので取りに行かなかった
+  alreadySaved,
+
+  /// JRA の一覧にこのレースの PDF が無い
+  notListed,
+
+  /// 取得・読み取りに失敗した
+  failed,
+
+  /// 対象外のレース（障害・地方・結果なし・距離が読めない）
+  notTarget,
+}
+
+/// 取り込みの結果。
+class JraLapFetchOutcome {
+  final JraLapFetchResult result;
+
+  /// 保存した頭数（区間がすべて読めた馬）
+  final int savedCount;
+
+  /// そのうち答え合わせに通った頭数
+  final int okCount;
+
+  /// 完走した頭数
+  final int finisherCount;
+
+  const JraLapFetchOutcome(this.result, {this.savedCount = 0, this.okCount = 0, this.finisherCount = 0});
+}
+
 /// JRA 公式の各馬ラップ（PDF）の取得。
-/// Step2 では「PDF を探す」「PDF を取る」「ページの写真を取り出す」まで。読み取り（OCR）と保存は Step3 で足す。
+/// 「PDF を探す」「PDF を取る」「ページの写真を取り出す」（Step2）と、読み取り・答え合わせ・保存（Step3 の [fetchAndSave]）。
 class JraLapService {
   static const Map<String, String> _headers = {
     'User-Agent':
@@ -94,6 +136,100 @@ class JraLapService {
     final jpegs = PdfJpegExtractor.extractPageJpegs(pdf);
     if (jpegs.isEmpty) debugPrint('JraLapService: PDF から写真を取り出せなかった ($pdfUrl)');
     return jpegs;
+  }
+
+  // [追加] 各馬ラップ（JRA公式PDF） Step3: PDF を探して取り、写真を OCR で読み、答え合わせをして保存する (v.2026.12.2+26120203)
+  /// レース結果 [result] の各馬ラップを JRA の PDF から取り込む。
+  /// 前に保存して全頭が答え合わせに通っているときは、[force] が false なら取りに行かない。
+  Future<JraLapFetchOutcome> fetchAndSave(RaceResult result, {bool force = false}) async {
+    final raceId = result.raceId;
+    final repo = HorseRaceLapRepository();
+    final finishers = JraLapResultMatcher.finishersOf(result);
+    final distance = JraLapResultMatcher.distanceOf(result.raceInfo);
+    final venueNo = RegExp(r'^\d{12}$').hasMatch(raceId) ? int.parse(raceId.substring(4, 6)) : 0;
+    if (venueNo < 1 || venueNo > 10 || result.raceInfo.trim().startsWith('障') ||
+        finishers.isEmpty || distance == null) {
+      return const JraLapFetchOutcome(JraLapFetchResult.notTarget);
+    }
+
+    final status = await repo.getFetchStatus(raceId);
+    if (!force && status?.state == JraLapFetchState.done) {
+      final saved = await repo.getForRace(raceId);
+      if (saved.isNotEmpty && saved.every((l) => l.checkOk)) {
+        return JraLapFetchOutcome(JraLapFetchResult.alreadySaved,
+            savedCount: saved.length, okCount: saved.length, finisherCount: finishers.length);
+      }
+    }
+    final now = DateTime.now().toIso8601String();
+    final tries = status?.state == JraLapFetchState.failed ? status!.tries : 0;
+    Future<JraLapFetchOutcome> fail(String note) async {
+      await repo.saveFetchStatus(JraLapFetchStatus(
+          raceId: raceId, state: JraLapFetchState.failed, tries: tries + 1, checkedAt: now, note: note));
+      debugPrint('JraLapService: 取り込みに失敗 ($raceId): $note');
+      return JraLapFetchOutcome(JraLapFetchResult.failed, finisherCount: finishers.length);
+    }
+
+    final lookup = await findPdfUrl(raceId);
+    if (lookup.state == JraLapPdfLookupState.notListed) {
+      await repo.saveFetchStatus(
+          JraLapFetchStatus(raceId: raceId, state: JraLapFetchState.noPdf, checkedAt: now));
+      return JraLapFetchOutcome(JraLapFetchResult.notListed, finisherCount: finishers.length);
+    }
+    if (lookup.state == JraLapPdfLookupState.failed || lookup.pdfUrl == null) {
+      return fail('一覧ページを取れなかった');
+    }
+    final pdfUrl = lookup.pdfUrl!;
+    final jpegs = await fetchPageJpegs(pdfUrl);
+    if (jpegs.isEmpty) return fail('PDF の写真を取れなかった');
+
+    final distances = HorseRaceLap.distancesFor(distance);
+    final expected = finishers.map((f) => f.time).toList();
+    final reader = JraLapOcrReader();
+    try {
+      for (int page = 0; page < jpegs.length; page++) {
+        final table = await reader.readTable(jpegs[page],
+            workName: '${raceId}_$page',
+            lapCount: distances.length,
+            rowCount: finishers.length,
+            expectedTotals: expected);
+        if (table == null) continue;
+        final laps = JraLapResultMatcher.buildLaps(
+          raceId: raceId,
+          tableLaps: table.laps,
+          firstSpeeds: table.firstSpeeds,
+          lastSpeeds: table.lastSpeeds,
+          finishers: finishers,
+          distances: distances,
+          pdfUrl: pdfUrl,
+          fetchedAt: now,
+        );
+        if (laps.isEmpty) continue;
+        await repo.replaceRaceLaps(raceId, laps);
+        await HorsePastRaceExtraRepository()
+            .upsertMerge(JraLapResultMatcher.pastRaceExtrasOf(laps, result));
+        final ok = laps.where((l) => l.checkOk).length;
+        debugPrint('JraLapService: 取り込み ($raceId) ${page + 1}ページ目 保存 ${laps.length} 頭・'
+            '答え合わせ合格 $ok 頭 / 完走 ${finishers.length} 頭');
+        if (ok * 2 >= finishers.length) {
+          await repo.saveFetchStatus(JraLapFetchStatus(
+              raceId: raceId, state: JraLapFetchState.done, checkedAt: now, note: '合格 $ok/${finishers.length}'));
+        } else {
+          await repo.saveFetchStatus(JraLapFetchStatus(
+              raceId: raceId,
+              state: JraLapFetchState.failed,
+              tries: tries + 1,
+              checkedAt: now,
+              note: '合格 $ok/${finishers.length}'));
+        }
+        return JraLapFetchOutcome(JraLapFetchResult.saved,
+            savedCount: laps.length, okCount: ok, finisherCount: finishers.length);
+      }
+      return await fail('表を読み取れなかった');
+    } catch (e) {
+      return await fail('読み取りでエラー: $e');
+    } finally {
+      await reader.close();
+    }
   }
 
   /// 一覧ページ（Shift_JIS）を文字にする。変換できないときは latin1 で読む

@@ -10,14 +10,98 @@ import 'package:hetaumakeiba_v2/utils/gate_color_utils.dart';
 import 'package:hetaumakeiba_v2/db/repositories/track_condition_repository.dart';
 import 'package:hetaumakeiba_v2/services/jra_record_checker.dart';
 import 'package:hetaumakeiba_v2/utils/track_constants.dart';
+// [追加] 各馬ラップ（JRA公式PDF） Step4: ラップ表の画面 (v.2026.12.2+26120203)
+import 'package:hetaumakeiba_v2/widgets/race_page_tabs/race_lap_table_view.dart';
 
-class RaceDetailTab extends StatelessWidget {
+// [追加] 各馬ラップ（JRA公式PDF） Step4: タブの一番上のアイコンで「今の表示」と「ラップ表」を切り替える（ポジションマップは Step5 で足す） (v.2026.12.2+26120203)
+class RaceDetailTab extends StatefulWidget {
   final String raceId;
   final RaceResult? raceResult;
   final List<PredictionHorseDetail>? predictionHorses;
 
+  /// ラップ表で引っ張ってレース結果を取り直したときに呼ぶ
+  final ValueChanged<RaceResult>? onRaceResultUpdated;
+
   const RaceDetailTab({
     super.key,
+    required this.raceId,
+    this.raceResult,
+    this.predictionHorses,
+    this.onRaceResultUpdated,
+  });
+
+  @override
+  State<RaceDetailTab> createState() => _RaceDetailTabState();
+}
+
+class _RaceDetailTabState extends State<RaceDetailTab> {
+  int _view = 0; // 0: 今の表示 / 1: ラップ表
+
+  Widget _viewButton(int index, IconData icon, String label) {
+    final selected = _view == index;
+    final primary = Theme.of(context).primaryColor;
+    return Expanded(
+      child: Tooltip(
+        message: label,
+        child: OutlinedButton(
+          onPressed: () => setState(() => _view = index),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size.fromHeight(44),
+            padding: EdgeInsets.zero,
+            backgroundColor: selected ? primary : Colors.white,
+            foregroundColor: selected ? Colors.white : const Color(0xFF3D5A3D),
+            side: BorderSide(color: selected ? primary : const Color(0xFFB9CDB6)),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+          child: Icon(icon, size: 20, semanticLabel: label),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: Row(
+            children: [
+              _viewButton(0, Icons.flag_outlined, '今の表示'),
+              const SizedBox(width: 8),
+              _viewButton(1, Icons.table_chart_outlined, 'ラップ表'),
+            ],
+          ),
+        ),
+        Expanded(
+          child: IndexedStack(
+            index: _view,
+            children: [
+              _RaceDetailMainView(
+                raceId: widget.raceId,
+                raceResult: widget.raceResult,
+                predictionHorses: widget.predictionHorses,
+              ),
+              RaceLapTableView(
+                raceId: widget.raceId,
+                raceResult: widget.raceResult,
+                onRaceResultUpdated: widget.onRaceResultUpdated,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// [修正] 各馬ラップ（JRA公式PDF） Step4: 今の表示（コーナー順位・ゴール板・ラップ・凡例）。中身は元の RaceDetailTab のまま、名前だけ変えた (v.2026.12.2+26120203)
+class _RaceDetailMainView extends StatelessWidget {
+  final String raceId;
+  final RaceResult? raceResult;
+  final List<PredictionHorseDetail>? predictionHorses;
+
+  const _RaceDetailMainView({
     required this.raceId,
     this.raceResult,
     this.predictionHorses,

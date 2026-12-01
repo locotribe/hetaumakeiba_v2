@@ -404,6 +404,10 @@ class _RacePageState extends State<RacePage> with SingleTickerProviderStateMixin
               raceId: widget.raceId,
               raceResult: _raceResult,
               predictionHorses: _predictionRaceData?.horses,
+              // [追加] 各馬ラップ（JRA公式PDF） Step4: ラップ表で引っ張って取り直したレース結果に差し替える (v.2026.12.2+26120203)
+              onRaceResultUpdated: (result) {
+                if (mounted) setState(() => _raceResult = result);
+              },
             ),
           ],
         );
