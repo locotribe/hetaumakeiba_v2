@@ -285,3 +285,10 @@ String? generateJraRaceResultUrl({
   if (cname == null) return null;
   return 'https://www.jra.go.jp/JRADB/accessS.html?CNAME=$cname';
 }
+
+// [追加] 各馬ラップ（JRA公式PDF） Step2: JRA の各馬ラップ（PDF）の一覧ページ（年ごと） (v.2026.12.2+26120202)
+/// JRA の各馬ラップ（PDF）の一覧ページのURLを生成します。[year] は4桁の年（例: '2026'）。
+/// ページは Shift_JIS。PDF へのリンクは相対（例: `2026/lap_2026-05tokyo08_12.pdf`）。
+String generateJraLapTimeIndexUrl(String year) {
+  return 'https://www.jra.go.jp/datafile/seiseki/laptime/$year.html';
+}
