@@ -279,6 +279,59 @@ Future<void> exportAiRaceDataAsMarkdown(
   );
 }
 
+// [追加] AI分析データ 全データと追加データ Step2: 「追加データを共有」。直前に変わる値だけを「追加データ_日付_レース名.md」で共有する。収集は全データと同じ (v.2026.12.6+26120602)
+/// 直前に変わる値だけの追加データ（Markdown）を共有する。共有の前に、出馬表の「更新」・馬場状態・天気・調教データを手動で更新しておく。
+Future<void> exportAiRaceUpdateAsMarkdown(
+  BuildContext context, {
+  required String raceId,
+  required PredictionRaceData raceData,
+}) async {
+  final userId = UserSession().localUserId;
+  if (userId == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('ログインが必要です。')),
+    );
+    return;
+  }
+
+  final bundle = await AiRaceDataCollector().collect(
+    raceId: raceId,
+    raceName: raceData.raceName,
+    raceDate: raceData.raceDate,
+    userId: userId,
+    horseIds: raceData.horses.map((h) => h.horseId).toList(),
+    venue: raceData.venue,
+    startTime: raceData.startTime,
+    trackType: raceData.trackType,
+    distanceValue: raceData.distanceValue,
+    direction: raceData.direction,
+    courseInOut: raceData.courseInOut,
+  );
+  final markdown = buildRaceUpdateAiMarkdown(
+    raceData: raceData,
+    bundle: bundle,
+    exportedAt: DateTime.now(),
+  );
+
+  final mdName = buildExportFileName(
+    prefix: kFilePrefixAddData,
+    raceDate: raceData.raceDate,
+    raceName: raceData.raceName,
+    extension: 'md',
+  );
+
+  final directory = await getTemporaryDirectory();
+  final mdFile = File('${directory.path}/$mdName');
+  await mdFile.writeAsString(markdown);
+
+  await Share.shareXFiles(
+    [
+      XFile(mdFile.path, name: mdName),
+    ],
+    text: '${raceData.raceName} の追加データ（直前の値）',
+  );
+}
+
 // [追加] AI分析データ 過去データ分離 Step3: 「過去データを共有」。「過去分析」タブで取り込んだ過去の同じレースの結果をDBから読み、「過去データ_日付_レース名.md」で共有する。1件も無いときは知らせて出さない (v.2026.10.14+26101403)
 /// 過去の同じレースの結果（過去データ）を Markdown にして共有する。
 /// 対象は、このレースの過去10年統計に登録された過去レースのうち、結果がアプリに保存されているもの。

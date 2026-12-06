@@ -230,6 +230,137 @@ String buildRaceFullAiMarkdown({
   return buf.toString();
 }
 
+// [追加] AI分析データ 全データと追加データ Step2: 直前に変わる値だけの「追加データ」。全データのあとに渡す資料。描画は全データと同じ関数・同じ書き方を使う (v.2026.12.6+26120602)
+/// 追加データの先頭に置く依頼文（純粋・固定文言）。資料の読み替え方だけを書き、作業（分析のやり直しなど）は指示しない。
+String _aiUpdateInstructionHeader() {
+  return '''# この資料の使い方（AIへの依頼）
+
+この資料は、同じレースの「全データ」のあとに渡す「追加データ」です。出力日時の時点の、直前に変わる値（枠順・単勝・人気・馬体重・出否、当日の馬場、天気・馬場予測、調教評価・厩舎コメント、今回に向けた調教）だけを載せています。
+- 全データ（または前に渡した追加データ）と同じ項目は、この資料の値で読み替えてください。ここに無い項目は全データのとおりです。
+- 資料の読み方は全データの先頭のとおりです。全データを受け取っていないときは、そのことを伝えてください。
+- 引用記号（[cite: n] などの角括弧付き出典表記）は一切出力しないでください。
+
+---
+
+''';
+}
+
+/// 出馬表と収集バンドルから、直前に変わる値だけの「追加データ」の Markdown を組み立てる（純粋関数・副作用なし）。
+/// 出すもの: レース概要（直前の値）・開催中の馬場推移・天気・馬場予測・出走馬一覧と、各馬の出走取消・調教評価・厩舎コメント・
+/// 今回に向けた調教（行末が「 → 次走 今回」になる調教と調教タイム(pakara)。書き方は全データと同じ）。
+String buildRaceUpdateAiMarkdown({
+  required PredictionRaceData raceData,
+  required AiRaceExportBundle bundle,
+  DateTime? exportedAt,
+}) {
+  final Map<String, AiHorseData> byId = {
+    for (final h in bundle.horses) h.horseId: h,
+  };
+
+  final buf = StringBuffer();
+  if (exportedAt != null) {
+    buf.writeln('出力日時: ${formatAiExportedAt(exportedAt)}');
+    buf.writeln();
+  }
+  buf.write(_aiUpdateInstructionHeader());
+  final grade = raceData.raceGrade.trim();
+  buf.writeln(
+      '# ${_cell(raceData.raceName)}${grade.isEmpty ? '' : '（$grade）'} 追加データ');
+  buf.writeln();
+
+  // レース概要（直前に変わる行だけ）
+  buf.writeln('## レース概要（直前の値）');
+  buf.writeln('- raceId: ${_t(raceData.raceId)}');
+  buf.writeln(
+      '- 開催: ${_t(raceData.raceDate)} / ${_t(raceData.venue)} / ${_t(raceData.raceNumber)}R');
+  buf.writeln('- 天候: ${_t(raceData.weather)} / 馬場: ${_t(raceData.trackCondition)}');
+  buf.writeln(
+      '- 頭数: ${_i(raceData.horseCount)} / 発走: ${_t(raceData.startTime)}');
+  final tc = bundle.trackCondition;
+  final latestTc = bundle.latestVenueTrackCondition;
+  if (tc != null) {
+    buf.writeln('- 馬場詳細: ${_trackDetailText(tc)}');
+  } else if (latestTc != null) {
+    buf.writeln(
+        '- 馬場詳細（当日の測定なし・最新測定 ${latestTc.date}）: ${_trackDetailText(latestTc)}');
+  }
+  buf.writeln();
+
+  // 開催中の馬場推移・天気・馬場予測（全データの「全部」と同じ）
+  _renderMeetingTrackSection(buf, raceData, bundle, AiExportGrain.full);
+  _renderWeatherSection(buf, raceData, bundle, AiExportGrain.full);
+
+  // 出走馬一覧（全データと同じ表）
+  buf.writeln('## 出走馬一覧');
+  buf.writeln(
+      '| 馬番 | 枠 | 馬名 | 性齢 | 騎手(斤量) | 単勝 | 人気 | 馬体重 | 出否 |');
+  buf.writeln('|---|---|---|---|---|---|---|---|---|');
+  for (final h in raceData.horses) {
+    final jockey = '${_cell(_t(h.jockey))}(${_d(h.carriedWeight)})';
+    buf.writeln(
+        '| ${h.horseNumber} | ${h.gateNumber} | ${_cell(_t(h.horseName))} | ${_cell(_t(h.sexAndAge))} | $jockey | ${_d(h.odds)} | ${_i(h.popularity)} | ${_cell(_t(h.horseWeight))} | ${h.isScratched ? '取消' : '出走'} |');
+  }
+  buf.writeln();
+
+  // 各馬の直前情報
+  buf.writeln('## 各馬の直前情報');
+  final currentRaceDay = _isoDate(raceData.raceDate);
+  for (final h in raceData.horses) {
+    final d = byId[h.horseId];
+    final perf = d?.performance ?? const <HorseRaceRecord>[];
+    buf.writeln();
+    buf.writeln(
+        '### ${h.horseNumber} ${_cell(_t(h.horseName))}（horseId: ${_t(h.horseId)}）');
+    if (h.isScratched) buf.writeln('- **出走取消**');
+    final rev = d?.trainingReview;
+    if (rev != null) {
+      buf.writeln('- 調教評価: 追切ランク ${_t(rev.rank)} / 短評 ${_t(rev.shortReview)}');
+      buf.writeln('- 厩舎コメント: ${_t(rev.stableComment)}（${_t(rev.stableSpeaker)}）');
+    }
+
+    // 今回に向けた調教（行末が「 → 次走 今回」になるものだけ。行の書き方は全データの「#### 調教」と同じ）
+    final sessionLines = <String>[];
+    for (final s in d?.trainingSessions ?? const []) {
+      final nextRun = _trainingNextRunText(
+          s.trainingDate, perf, raceData.raceId, currentRaceDay);
+      if (!nextRun.startsWith(' → 次走 今回')) continue;
+      final slots = s.slots.map((e) => _d(e)).join('-');
+      final best = (s.isBestTime == true) ? ' 一番時計' : '';
+      final partners = (s.partners == null || s.partners!.isEmpty)
+          ? ''
+          : ' 併せ:${s.partners!.map((p) => '${_t(p.name)}(${_t(p.text)})').join('、')}';
+      sessionLines.add(
+          '  - ${_cell(_t(s.trainingDate))} ${_cell(_t(s.courseRaw))} ${_t(s.trainingTime)} ${_t(s.trackCondition)} 時計:$slots 脚色:${_t(s.trainingLoad)} 評価:${_t(s.rank)}$best$partners$nextRun');
+    }
+    // 今回に向けた調教タイム(pakara)（行の書き方は全データの「#### 調教タイム(pakara)」と同じ）
+    final pakaraLines = <String>[];
+    for (final t in d?.trainingTimes ?? const []) {
+      final nextRun = _trainingNextRunText(
+          t.trainingDate, perf, raceData.raceId, currentRaceDay);
+      if (!nextRun.startsWith(' → 次走 今回')) continue;
+      pakaraLines.add(
+          '  - ${_cell(_t(t.trainingDate))} ${_cell(_t(t.trackType))}@${_cell(_t(t.location))} 6F-1F: ${_d(t.f6)}-${_d(t.f5)}-${_d(t.f4)}-${_d(t.f3)}-${_d(t.f2)}-${_d(t.f1)}$nextRun');
+    }
+    if (sessionLines.isEmpty && pakaraLines.isEmpty) {
+      buf.writeln('- 今回に向けた調教: なし');
+    }
+    if (sessionLines.isNotEmpty) {
+      buf.writeln('- 今回に向けた調教:');
+      for (final l in sessionLines) {
+        buf.writeln(l);
+      }
+    }
+    if (pakaraLines.isNotEmpty) {
+      buf.writeln('- 今回に向けた調教タイム(pakara):');
+      for (final l in pakaraLines) {
+        buf.writeln(l);
+      }
+    }
+  }
+
+  return buf.toString();
+}
+
 // [追加] 過去レースの印・メモ Step2: 過去レースのAIの予想・レース総評の節。各馬の馬柱の範囲に入るレースだけを、レースごとに1回、日付の新しい順に出す。今回のレースは出さない (v.2026.10.12+26101204)
 void _renderPastRaceMemos(
   StringBuffer buf,

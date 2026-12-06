@@ -56,7 +56,8 @@ import 'package:hetaumakeiba_v2/db/repositories/race_repository.dart';
 
 // [追加] AI分析データエクスポート Step4: exportAiData を追加 (v.2026.9.27+26092704)
 // [修正] AI分析データ 過去データ分離 Step3: exportPastData（過去データを共有）を追加 (v.2026.10.14+26101403)
-enum _HorseDetailMenuAction { fetchTraining, bulkEditMemos, importMemos, exportMemos, exportAiData, exportPastData }
+// [修正] AI分析データ 全データと追加データ Step2: 「追加データを共有」（exportUpdateData）を足す (v.2026.12.6+26120602)
+enum _HorseDetailMenuAction { fetchTraining, bulkEditMemos, importMemos, exportMemos, exportAiData, exportPastData, exportUpdateData }
 
 /// 馬のページに表示する内容（ボタンで切り替え、馬を変えても保つ）
 // [修正] 出走の意味 調教の行 Step4: 「最終追切」と「中間追切」を1つの「追切」（中間追切の画面。最終追切も時系列で入る）にまとめ、finalTraining を外した。全頭の最終追切は「全」で見る（オーナー指示） (v.2026.10.24+26102404)
@@ -524,6 +525,14 @@ class _HorseDetailTabWidgetState extends State<HorseDetailTabWidget>
           raceData: widget.predictionRaceData,
         );
         break;
+      // [追加] AI分析データ 全データと追加データ Step2 (v.2026.12.6+26120602)
+      case _HorseDetailMenuAction.exportUpdateData:
+        await exportAiRaceUpdateAsMarkdown(
+          context,
+          raceId: widget.raceId,
+          raceData: widget.predictionRaceData,
+        );
+        break;
     }
   }
 
@@ -661,6 +670,11 @@ class _HorseDetailTabWidgetState extends State<HorseDetailTabWidget>
                 value: _HorseDetailMenuAction.exportAiData,
                 // [修正] AI分析データ 全データと追加データ Step1: 文言を「全データを共有」にする (v.2026.12.6+26120601)
                 child: Text('全データを共有'),
+              ),
+              // [追加] AI分析データ 全データと追加データ Step2: 直前に変わる値だけを出す (v.2026.12.6+26120602)
+              PopupMenuItem(
+                value: _HorseDetailMenuAction.exportUpdateData,
+                child: Text('追加データを共有'),
               ),
             ],
           ),
