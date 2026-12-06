@@ -659,7 +659,8 @@ class _HorseDetailTabWidgetState extends State<HorseDetailTabWidget>
               // [修正] AI分析データ 過去データ分離 Step2: 文言を「追加データを共有」にする (v.2026.10.14+26101402)
               PopupMenuItem(
                 value: _HorseDetailMenuAction.exportAiData,
-                child: Text('追加データを共有'),
+                // [修正] AI分析データ 全データと追加データ Step1: 文言を「全データを共有」にする (v.2026.12.6+26120601)
+                child: Text('全データを共有'),
               ),
             ],
           ),

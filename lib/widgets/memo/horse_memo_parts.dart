@@ -223,30 +223,7 @@ Future<void> exportAiRaceDataAsMarkdown(
   required String raceId,
   required PredictionRaceData raceData,
 }) async {
-  // [追加] T5: 粒度(要約/標準/全部)を選択するダイアログ。キャンセルで中止 (v.2026.9.27+26092710)
-  final selectedGrain = await showDialog<AiExportGrain>(
-    context: context,
-    builder: (ctx) => SimpleDialog(
-      // [修正] AI分析データ 過去データ分離 Step3: 見出しを「追加データの粒度」にする（メニューの「追加データを共有」に揃える） (v.2026.10.14+26101403)
-      title: const Text('追加データの粒度'),
-      children: [
-        SimpleDialogOption(
-          onPressed: () => Navigator.pop(ctx, AiExportGrain.summary),
-          child: const Text('要約（直近5走・調教1本）'),
-        ),
-        SimpleDialogOption(
-          onPressed: () => Navigator.pop(ctx, AiExportGrain.standard),
-          child: const Text('標準（直近10走・調教5本）'),
-        ),
-        SimpleDialogOption(
-          onPressed: () => Navigator.pop(ctx, AiExportGrain.full),
-          child: const Text('全部（全走・全調教＋個別ラップ・旧調教タイム）'),
-        ),
-      ],
-    ),
-  );
-  if (selectedGrain == null) return;
-  if (!context.mounted) return;
+  // [削除] AI分析データ 全データと追加データ Step1: 粒度(要約/標準/全部)のダイアログをやめ、いつも全部で出す（「全データを共有」） (v.2026.12.6+26120601)
 
   final userId = UserSession().localUserId;
   if (userId == null) {
@@ -275,13 +252,15 @@ Future<void> exportAiRaceDataAsMarkdown(
   final markdown = buildRaceFullAiMarkdown(
     raceData: raceData,
     bundle: bundle,
-    grain: selectedGrain,
+    // [修正] AI分析データ 全データと追加データ Step1: いつも全部 (v.2026.12.6+26120601)
+    grain: AiExportGrain.full,
     exportedAt: DateTime.now(),
   );
 
   // [修正] AI分析データ 過去データ分離 Step2: 「追加データ_日付_レース名.md」だけを共有する（予想メモのひな形は付けない） (v.2026.10.14+26101402)
+  // [修正] AI分析データ 全データと追加データ Step1: 「全データ_日付_レース名.md」にする (v.2026.12.6+26120601)
   final mdName = buildExportFileName(
-    prefix: kFilePrefixAddData,
+    prefix: kFilePrefixFullData,
     raceDate: raceData.raceDate,
     raceName: raceData.raceName,
     extension: 'md',
@@ -295,7 +274,8 @@ Future<void> exportAiRaceDataAsMarkdown(
     [
       XFile(mdFile.path, name: mdName),
     ],
-    text: '${raceData.raceName} の追加データ（AI分析用データ）',
+    // [修正] AI分析データ 全データと追加データ Step1: 共有の文言を「全データ」にする (v.2026.12.6+26120601)
+    text: '${raceData.raceName} の全データ（AI分析用データ）',
   );
 }
 

@@ -106,6 +106,10 @@ const String kFilePrefixPastData = '過去データ';
 /// アプリ → AI: 今回のレースのAI分析資料（Markdown）
 const String kFilePrefixAddData = '追加データ';
 
+// [追加] AI分析データ 全データと追加データ Step1: 全部入りの資料の種別「全データ」。「追加データ」は Step2 から、直前に変わる値だけの資料の種別にする (v.2026.12.6+26120601)
+/// アプリ → AI: 今回のレースの全部入りのAI分析資料（Markdown）
+const String kFilePrefixFullData = '全データ';
+
 /// アプリから出すファイルの名前を「種別_日付_レース名.拡張子」で作る（レースIDは付けない）。
 /// [raceDate] は和文（例: 2026年10月12日）をそのまま使う（禁止文字だけ除去）。
 /// [raceName] は禁止文字を除いたうえで、長すぎる場合は40文字で切る。
