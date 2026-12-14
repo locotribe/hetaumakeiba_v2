@@ -22,6 +22,8 @@ import 'package:hetaumakeiba_v2/logic/ai_export/ai_past_race_markdown_builder.da
 import 'package:hetaumakeiba_v2/db/repositories/track_condition_repository.dart'; // [追加] AI分析データ 過去データ馬場・読み方 (v.2026.10.14+26101406)
 import 'package:hetaumakeiba_v2/logic/past_race_horse_data.dart'; // [追加] 過去データに血統と前走 (v.2026.10.18+26101804)
 import 'package:hetaumakeiba_v2/models/horse_profile_model.dart'; // [追加] 過去データに血統と前走 (v.2026.10.18+26101804)
+import 'package:hetaumakeiba_v2/logic/ai_export/ai_past_horse_rows.dart'; // [追加] AI集計 段階1 Step4 (v.2026.12.14+26121404)
+import 'package:hetaumakeiba_v2/logic/ai_export/ai_race_yardstick_builder.dart'; // [追加] AI集計 段階1 Step4 (v.2026.12.14+26121404)
 
 // [追加] 馬詳細タブStep2: メモタブ（memo_tab.dart）のメモ入力ダイアログ・過去メモ・CSV入出力をここへ移した。
 // 見た目・文言・処理内容は移す前と同じ。馬詳細タブ（Step3）からも使う (v.2026.9.23+26092307)
@@ -422,15 +424,58 @@ Future<void> exportPastRaceDataAsMarkdown(
     extension: 'md',
   );
 
+  // [追加] AI集計 段階1 Step4: 過去データと同じ材料（過去の結果・その日の馬場・戦績）から、集計ファイル2つ（集計_過去の全馬.csv・集計_レースと物差し.md）を作る。参考値は今回の競馬場の最新の発表値（レースの日より前の一番新しい値）。新しい取得はしない (v.2026.12.14+26121404)
+  final aggregateRows = aiBuildPastHorseRows(
+    currentRaceId: raceId,
+    pastResults: pastResults,
+    recordsByHorseId: recordsByHorseId,
+  );
+  final aggregateCsv = aiBuildPastHorseCsv(aggregateRows);
+  final referenceTrack = await trackRepository.getLatestTrackConditionBeforeRaceDay(
+    raceId: raceId,
+    raceDate: raceData.raceDate,
+  );
+  final yardstickMarkdown = aiBuildRaceYardstickMarkdown(
+    raceId: raceId,
+    raceName: raceData.raceName,
+    raceDate: raceData.raceDate,
+    pastResults: pastResults,
+    rows: aggregateRows,
+    exportedAt: DateTime.now(),
+    trackByRaceId: trackByRaceId,
+    referenceTrack: referenceTrack,
+  );
+  final csvName = buildExportFileName(
+    prefix: kFilePrefixAggregatePastHorses,
+    raceDate: raceData.raceDate,
+    raceName: raceData.raceName,
+    extension: 'csv',
+  );
+  final yardstickName = buildExportFileName(
+    prefix: kFilePrefixAggregateYardstick,
+    raceDate: raceData.raceDate,
+    raceName: raceData.raceName,
+    extension: 'md',
+  );
+
   final directory = await getTemporaryDirectory();
   final mdFile = File('${directory.path}/$mdName');
   await mdFile.writeAsString(markdown);
+  // [追加] AI集計 段階1 Step4: 集計ファイル2つも同じ場所に書く（CSV は先頭のBOMごと UTF-8 で書く） (v.2026.12.14+26121404)
+  final csvFile = File('${directory.path}/$csvName');
+  await csvFile.writeAsString(aggregateCsv);
+  final yardstickFile = File('${directory.path}/$yardstickName');
+  await yardstickFile.writeAsString(yardstickMarkdown);
 
   await Share.shareXFiles(
     [
       XFile(mdFile.path, name: mdName),
+      // [追加] AI集計 段階1 Step4 (v.2026.12.14+26121404)
+      XFile(csvFile.path, name: csvName),
+      XFile(yardstickFile.path, name: yardstickName),
     ],
-    text: '${raceData.raceName} の過去データ（過去のレース結果）',
+    // [修正] AI集計 段階1 Step4: 共有の文言を「過去データと集計」にする (v.2026.12.14+26121404)
+    text: '${raceData.raceName} の過去データと集計（過去のレース結果と集計）',
   );
 }
 

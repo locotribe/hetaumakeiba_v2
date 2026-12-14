@@ -110,6 +110,13 @@ const String kFilePrefixAddData = '追加データ';
 /// アプリ → AI: 今回のレースの全部入りのAI分析資料（Markdown）
 const String kFilePrefixFullData = '全データ';
 
+// [追加] AI集計 段階1 Step4: 「過去データを共有」で過去データと一緒に出す集計ファイルの種別 (v.2026.12.14+26121404)
+/// アプリ → AI: 過去の同じレースの全出走馬を1行ずつにした集計（CSV）
+const String kFilePrefixAggregatePastHorses = '集計_過去の全馬';
+
+/// アプリ → AI: 過去の同じレースの集計と、クッション値の物差しのレースの部分（Markdown）
+const String kFilePrefixAggregateYardstick = '集計_レースと物差し';
+
 /// アプリから出すファイルの名前を「種別_日付_レース名.拡張子」で作る（レースIDは付けない）。
 /// [raceDate] は和文（例: 2026年10月12日）をそのまま使う（禁止文字だけ除去）。
 /// [raceName] は禁止文字を除いたうえで、長すぎる場合は40文字で切る。
