@@ -24,6 +24,13 @@ import 'package:hetaumakeiba_v2/logic/past_race_horse_data.dart'; // [追加] �
 import 'package:hetaumakeiba_v2/models/horse_profile_model.dart'; // [追加] 過去データに血統と前走 (v.2026.10.18+26101804)
 import 'package:hetaumakeiba_v2/logic/ai_export/ai_past_horse_rows.dart'; // [追加] AI集計 段階1 Step4 (v.2026.12.14+26121404)
 import 'package:hetaumakeiba_v2/logic/ai_export/ai_race_yardstick_builder.dart'; // [追加] AI集計 段階1 Step4 (v.2026.12.14+26121404)
+import 'package:hetaumakeiba_v2/logic/ai_export/ai_horse_run_facts.dart'; // [追加] AI集計 段階2 Step5 (v.2026.12.15+26121505)
+import 'package:hetaumakeiba_v2/logic/ai_export/ai_aptitude_csv_builder.dart'; // [追加] AI集計 段階2 Step5 (v.2026.12.15+26121505)
+import 'package:hetaumakeiba_v2/logic/ai_export/ai_position_markdown_builder.dart'; // [追加] AI集計 段階2 Step5 (v.2026.12.15+26121505)
+import 'package:hetaumakeiba_v2/logic/ai_export/ai_cushion_yardstick_builder.dart'; // [追加] AI集計 段階2 Step5 (v.2026.12.15+26121505)
+import 'package:hetaumakeiba_v2/logic/ai_export/ai_pedigree_markdown_builder.dart'; // [追加] AI集計 段階2 Step5 (v.2026.12.15+26121505)
+import 'package:hetaumakeiba_v2/models/ai_export/ai_race_export_bundle.dart'; // [追加] AI集計 段階2 Step5 (v.2026.12.15+26121505)
+import 'package:hetaumakeiba_v2/utils/speed_index_date_parser.dart'; // [追加] AI集計 段階2 Step5 (v.2026.12.15+26121505)
 
 // [追加] 馬詳細タブStep2: メモタブ（memo_tab.dart）のメモ入力ダイアログ・過去メモ・CSV入出力をここへ移した。
 // 見た目・文言・処理内容は移す前と同じ。馬詳細タブ（Step3）からも使う (v.2026.9.23+26092307)
@@ -272,13 +279,189 @@ Future<void> exportAiRaceDataAsMarkdown(
   final mdFile = File('${directory.path}/$mdName');
   await mdFile.writeAsString(markdown);
 
+  // [追加] AI集計 段階2 Step5: 集計ファイル3つ（集計_適性診断・集計_位置取り・集計_クッション値の物差し）も作って一緒に共有する (v.2026.12.15+26121505)
+  final aggregateFiles = await _writeAiRaceAggregateFiles(
+    raceId: raceId,
+    raceData: raceData,
+    bundle: bundle,
+    directory: directory,
+  );
+
   await Share.shareXFiles(
     [
       XFile(mdFile.path, name: mdName),
+      // [追加] AI集計 段階2 Step5 (v.2026.12.15+26121505)
+      ...aggregateFiles,
     ],
-    // [修正] AI分析データ 全データと追加データ Step1: 共有の文言を「全データ」にする (v.2026.12.6+26120601)
-    text: '${raceData.raceName} の全データ（AI分析用データ）',
+    // [修正] AI集計 段階2 Step5: 集計ファイルがあるときは共有の文言を「全データと集計」にする (v.2026.12.15+26121505)
+    text: aggregateFiles.isEmpty
+        ? '${raceData.raceName} の全データ（AI分析用データ）'
+        : '${raceData.raceName} の全データと集計（AI分析用データ）',
   );
+}
+
+// [追加] AI集計 段階2 Step5: 「全データを共有」で全データの md と一緒に出す集計ファイル3つ。今回の出走馬の材料は全データの収集と出馬表から、過去の結果は「過去データを共有」と同じ読み方でDBから読む。参考値は今回の競馬場の、レースの日より前の一番新しい発表値。新しい取得はしない (v.2026.12.15+26121505)
+/// 集計_適性診断（CSV）・集計_位置取り（md）・集計_クッション値の物差し（md）を [directory] に書いて、この順で返す。
+/// 出馬表の開催日か距離が読めないとき、芝でもダートでもないとき（障害）は、何も作らず空のリストを返す。
+/// 過去のデータが1件も無いレースでも3つとも作る（過去の結果を使う部分は「過去のデータなし」などになる）。
+Future<List<XFile>> _writeAiRaceAggregateFiles({
+  required String raceId,
+  required PredictionRaceData raceData,
+  required AiRaceExportBundle bundle,
+  required Directory directory,
+}) async {
+  final raceDay = parseRaceDateForSpeedIndex(raceData.raceDate);
+  final distance = raceData.distanceValue;
+  final trackType = raceData.trackType ?? '';
+  if (raceDay == null || distance == null || trackType.contains('障')) return [];
+  final String surface;
+  if (trackType.contains('ダ')) {
+    surface = 'ダ';
+  } else if (trackType.contains('芝')) {
+    surface = '芝';
+  } else {
+    return [];
+  }
+  // 出馬表の回りは「右」「左」「直」、内外は「外 C」のような表記。集計の部品の「直線」「内」「外」にそろえる。
+  final direction = raceData.direction == '直' ? '直線' : raceData.direction;
+  final courseInOut = raceData.courseInOut ?? '';
+  final inOut = courseInOut.contains('外') ? '外' : (courseInOut.contains('内') ? '内' : null);
+  AiCurrentRace currentOf(int? age) => AiCurrentRace(
+        raceId: raceId,
+        raceDate: raceDay,
+        surface: surface,
+        distance: distance,
+        direction: direction,
+        inOut: inOut,
+        age: age,
+      );
+
+  // 過去の結果・過去の出走馬の戦績・その日の馬場（「過去データを共有」と同じ読み方。無ければ空のまま）
+  final stats = await RaceStatisticsRepository().getRaceStatistics(raceId);
+  final pastIds = <String>[];
+  if (stats != null) {
+    for (final e in stats.analyzedRacesList) {
+      final id = e['raceId'];
+      if (id is String && id.trim().isNotEmpty && id.trim() != raceId) {
+        pastIds.add(id.trim());
+      }
+    }
+  }
+  final resultsById = await RaceRepository().getMultipleRaceResults(pastIds);
+  final pastResults =
+      resultsById.values.where((r) => r.horseResults.isNotEmpty).toList();
+  final trackRepository = TrackConditionRepository();
+  final trackByRaceId = {
+    for (final r in pastResults)
+      r.raceId: await trackRepository.getTrackConditionForRace(
+          raceId: r.raceId, raceDate: r.raceDate),
+  };
+  final horseRepository = HorseRepository();
+  final recordsByHorseId = <String, List<HorseRaceRecord>>{};
+  for (final horseId in pastRaceHorseIds(pastResults)) {
+    recordsByHorseId[horseId] =
+        await horseRepository.getHorsePerformanceRecords(horseId);
+  }
+  final pastRows = aiBuildPastHorseRows(
+    currentRaceId: raceId,
+    pastResults: pastResults,
+    recordsByHorseId: recordsByHorseId,
+  );
+  final referenceTrack = await trackRepository.getLatestTrackConditionBeforeRaceDay(
+    raceId: raceId,
+    raceDate: raceData.raceDate,
+  );
+
+  // 今回の出走馬の材料（出馬表と、全データの収集の戦績・付帯情報・指数）
+  final horseDataById = {for (final h in bundle.horses) h.horseId: h};
+  final aptitudeRunners = <AiAptitudeRunner>[];
+  final positionRunners = <AiPositionRunner>[];
+  final cushionRunners = <AiCushionRunner>[];
+  for (final h in raceData.horses) {
+    final data = horseDataById[h.horseId];
+    final age = int.tryParse(RegExp(r'\d+').firstMatch(h.sexAndAge)?.group(0) ?? '');
+    final runner = AiAptitudeRunner(
+      horseNumber: h.horseNumber > 0 ? h.horseNumber : null,
+      horseName: h.horseName,
+      sexAge: h.sexAndAge,
+      carriedWeight: h.carriedWeight > 0 ? h.carriedWeight : null,
+      jockey: h.jockey,
+      jockeyId: h.jockeyId,
+      isScratched: h.isScratched,
+      facts: aiBuildHorseRunFacts(
+        current: currentOf(age),
+        records: data?.performance ?? const [],
+        extrasByRaceId: data?.extrasByRaceId ?? const {},
+        trackByRaceId: data?.pastTrackByRaceId ?? const {},
+        raceInfoByRaceId: data?.pastRaceInfoByRaceId ?? const {},
+      ),
+      speedIndex: data?.speedIndex,
+      simulationParams: data?.simulationParams,
+    );
+    aptitudeRunners.add(runner);
+    positionRunners.add(AiPositionRunner(
+      base: runner,
+      frameNumber: h.gateNumber > 0 ? h.gateNumber : null,
+      legStyleProfile: h.legStyleProfile,
+    ));
+    cushionRunners.add(AiCushionRunner(
+      base: runner,
+      currentHorseWeight: h.horseWeight,
+    ));
+  }
+
+  final current = currentOf(null);
+  final exportedAt = DateTime.now();
+  final contents = [
+    (
+      kFilePrefixAggregateAptitude,
+      'csv',
+      aiBuildAptitudeCsv(
+        current: current,
+        runners: aptitudeRunners,
+        pastResults: pastResults,
+        referenceTrack: referenceTrack,
+      ),
+    ),
+    (
+      kFilePrefixAggregatePosition,
+      'md',
+      aiBuildPositionMarkdown(
+        current: current,
+        raceName: raceData.raceName,
+        runners: positionRunners,
+        exportedAt: exportedAt,
+        pastRows: pastRows,
+      ),
+    ),
+    (
+      kFilePrefixAggregateCushion,
+      'md',
+      aiBuildCushionYardstickMarkdown(
+        current: current,
+        raceName: raceData.raceName,
+        runners: cushionRunners,
+        exportedAt: exportedAt,
+        pastResults: pastResults,
+        pastRows: pastRows,
+        trackByRaceId: trackByRaceId,
+        referenceTrack: referenceTrack,
+      ),
+    ),
+  ];
+  final files = <XFile>[];
+  for (final (prefix, extension, content) in contents) {
+    final name = buildExportFileName(
+      prefix: prefix,
+      raceDate: raceData.raceDate,
+      raceName: raceData.raceName,
+      extension: extension,
+    );
+    final file = File('${directory.path}/$name');
+    await file.writeAsString(content);
+    files.add(XFile(file.path, name: name));
+  }
+  return files;
 }
 
 // [追加] AI分析データ 全データと追加データ Step2: 「追加データを共有」。直前に変わる値だけを「追加データ_日付_レース名.md」で共有する。収集は全データと同じ (v.2026.12.6+26120602)
@@ -458,6 +641,23 @@ Future<void> exportPastRaceDataAsMarkdown(
     extension: 'md',
   );
 
+  // [追加] AI集計 段階2 Step5: 過去データと同じ材料（集計の行・血統・今回の出走馬の「馬番 馬名」）から、集計_血統.md を作る (v.2026.12.15+26121505)
+  final pedigreeMarkdown = aiBuildPedigreeMarkdown(
+    raceId: raceId,
+    raceName: raceData.raceName,
+    raceDate: raceData.raceDate,
+    rows: aggregateRows,
+    profileByHorseId: profileByHorseId,
+    currentHorseLabelById: currentHorseLabelById,
+    exportedAt: DateTime.now(),
+  );
+  final pedigreeName = buildExportFileName(
+    prefix: kFilePrefixAggregatePedigree,
+    raceDate: raceData.raceDate,
+    raceName: raceData.raceName,
+    extension: 'md',
+  );
+
   final directory = await getTemporaryDirectory();
   final mdFile = File('${directory.path}/$mdName');
   await mdFile.writeAsString(markdown);
@@ -466,6 +666,9 @@ Future<void> exportPastRaceDataAsMarkdown(
   await csvFile.writeAsString(aggregateCsv);
   final yardstickFile = File('${directory.path}/$yardstickName');
   await yardstickFile.writeAsString(yardstickMarkdown);
+  // [追加] AI集計 段階2 Step5 (v.2026.12.15+26121505)
+  final pedigreeFile = File('${directory.path}/$pedigreeName');
+  await pedigreeFile.writeAsString(pedigreeMarkdown);
 
   await Share.shareXFiles(
     [
@@ -473,6 +676,8 @@ Future<void> exportPastRaceDataAsMarkdown(
       // [追加] AI集計 段階1 Step4 (v.2026.12.14+26121404)
       XFile(csvFile.path, name: csvName),
       XFile(yardstickFile.path, name: yardstickName),
+      // [追加] AI集計 段階2 Step5 (v.2026.12.15+26121505)
+      XFile(pedigreeFile.path, name: pedigreeName),
     ],
     // [修正] AI集計 段階1 Step4: 共有の文言を「過去データと集計」にする (v.2026.12.14+26121404)
     text: '${raceData.raceName} の過去データと集計（過去のレース結果と集計）',
