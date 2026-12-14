@@ -827,9 +827,13 @@ void _writeConditions(StringBuffer buf, List<AiPastHorseRow> rows, String raceDa
 
 // ---- 10. クッション値の物差し（レースの部分） ----
 
-void _writeYardstick(StringBuffer buf, List<_Year> years, bool isDirt, TrackConditionRecord? reference) {
-  buf.writeln(aiYardstickHeading10);
-  buf.writeln();
+// [修正] AI集計 段階2 Step3: 見出しを書かない形（集計_クッション値の物差しのレースの部分）でも使えるように withHeading を足した。今の出力は変えない (v.2026.12.15+26121503)
+void _writeYardstick(StringBuffer buf, List<_Year> years, bool isDirt, TrackConditionRecord? reference,
+    {bool withHeading = true}) {
+  if (withHeading) {
+    buf.writeln(aiYardstickHeading10);
+    buf.writeln();
+  }
   double? valueOf(TrackConditionRecord? tc) => isDirt ? tc?.moistureDirtGoal : tc?.cushionValue;
   String bandOf(double v) => isDirt ? aiDirtMoistureBandOf(v) : aiCushionBandOf(v);
   final valueName = isDirt ? 'ダート含水率(ゴール前・%)' : 'クッション値';
@@ -901,4 +905,57 @@ void _writeYardstick(StringBuffer buf, List<_Year> years, bool isDirt, TrackCond
   buf.writeln('- 当たる帯: $band');
   buf.writeln('- 近い年（±${_f1(width)}${isDirt ? '%' : ''}）: ${near.isEmpty ? 'なし' : near.map((y) => '${y.year}（${_num(valueOf(y.track))}）').join('、')}');
   buf.writeln();
+}
+
+// ---------------------------------------------------------------------------
+// 段階2で使う部品（集計_位置取り・集計_クッション値の物差し。この資料の出力は変えない）
+// ---------------------------------------------------------------------------
+
+// [追加] AI集計 段階2 Step3: 10章（クッション値の物差しのレースの部分）と6章の位置の補正表を、集計_位置取り・集計_クッション値の物差しから同じ数え方で使うための public 関数 (v.2026.12.15+26121503)
+
+/// 整数なら整数、そうでなければ小数1桁（この資料の中央値・範囲と同じ書き方）。null は「-」。
+String aiYardstickNumText(double? v) => _num(v);
+
+/// 中央値（この資料の表と同じ求め方）。値が無ければ null。
+double? aiYardstickMedian(Iterable<num> values) => _median(values);
+
+/// 位置の補正表（6章）の1セル：今回の最初のコーナーの中央値・25%・75%・頭数。
+typedef AiPositionCorrection = ({double median, double q25, double q75, int count});
+
+/// 位置の補正表（6章）の1セル。[rows] のうち、距離の組が [distanceGroup]、前走の最初のコーナーの区分が [prevFirstCornerBand] で、
+/// 今回の最初のコーナーがある馬の、今回の最初のコーナーの中央値・25〜75%・頭数（6章の表と同じ数え方）。0頭なら null（表の「該当なし」）。
+AiPositionCorrection? aiPositionCorrectionOf(
+  List<AiPastHorseRow> rows, {
+  required String distanceGroup,
+  required String prevFirstCornerBand,
+}) {
+  final values = [
+    for (final r in rows)
+      if (r.distanceGroup == distanceGroup && r.prevFirstCornerBand == prevFirstCornerBand && r.firstCorner != null)
+        r.firstCorner!,
+  ];
+  if (values.isEmpty) return null;
+  return (
+    median: _median(values)!,
+    q25: _quantile(values, 0.25)!,
+    q75: _quantile(values, 0.75)!,
+    count: values.length,
+  );
+}
+
+/// 10章（クッション値の物差しのレースの部分）の本文（見出しの行を除く）。引数は [aiBuildRaceYardstickMarkdown] と同じ。
+/// 芝・ダートの判定も同じ（一番新しい年のレース結果の「コース・天候・馬場」）。過去のレース結果が無ければ空文字。
+String aiBuildRaceCushionYardstickBody({
+  required String raceId,
+  required List<RaceResult> pastResults,
+  required List<AiPastHorseRow> rows,
+  Map<String, TrackConditionRecord?> trackByRaceId = const {},
+  TrackConditionRecord? referenceTrack,
+}) {
+  final years = _yearsOf(raceId, pastResults, rows, trackByRaceId);
+  if (years.isEmpty) return '';
+  final isDirt = _isDirtRaceInfo(years.first.result.raceInfo);
+  final buf = StringBuffer();
+  _writeYardstick(buf, years, isDirt, referenceTrack, withHeading: false);
+  return buf.toString();
 }
