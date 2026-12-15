@@ -134,6 +134,13 @@ const String kFilePrefixAggregatePedigree = '集計_血統';
 /// アプリ → AI: 今回の出走馬どうしの横比較と指数の横並び（Markdown）
 const String kFilePrefixAggregateCrossComparison = '集計_横比較と指数';
 
+// [追加] AI集計 段階4 Step6: 「追加データを共有」で一緒に出す集計ファイルの種別。もう1つの集計_クッション値の物差し（当日の値で出し直した版）は kFilePrefixAggregateCushion と同じ名前 (v.2026.12.16+26121606)
+/// アプリ → AI: 確定後の出走馬の照合・騎手と斤量・枠と並び・調教の集計（Markdown）
+const String kFilePrefixAggregateAfterConfirm = '集計_確定後と調教';
+
+/// アプリ → AI: 当日の発表・予報の値と、馬ごとの範囲・馬場状態ごとの成績・馬体重の集計（Markdown）
+const String kFilePrefixAggregateToday = '集計_当日';
+
 /// アプリから出すファイルの名前を「種別_日付_レース名.拡張子」で作る（レースIDは付けない）。
 /// [raceDate] は和文（例: 2026年10月12日）をそのまま使う（禁止文字だけ除去）。
 /// [raceName] は禁止文字を除いたうえで、長すぎる場合は40文字で切る。
