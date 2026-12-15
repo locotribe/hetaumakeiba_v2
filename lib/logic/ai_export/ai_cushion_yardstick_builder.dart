@@ -270,6 +270,21 @@ String _weightRelationText(int weight, List<double> goodWeights) {
   return '内';
 }
 
+// [追加] AI集計 段階4 Step4: 4章の位置の文と6章の体重の内外を、集計_当日からも同じ書き方で使うための public 関数。中身は _positionText・_weightRelationText のまま。設計書 5章 (v.2026.12.16+26121604)
+
+/// 今回の値の位置の文（4章の「今回の値の位置」と同じ。例「内（同じ競馬場）」「この競馬場では未経験・同じ芝の種類で外（上）」）。
+/// 値は [current] の面で選ぶ（芝はクッション値、ダートはダートの含水率〈ゴール前〉）。[runs] は今回と同じ面の走（`facts.sameSurfaceRuns`）。
+/// [reference] が null なら「参考値なし」、値のある走が無ければ「値のある走なし」。
+String aiCushionPositionTextOf({
+  required AiCurrentRace current,
+  required List<AiHorseRunFact> runs,
+  required double? reference,
+}) =>
+    _positionText(_Measure(current.surface == 'ダ'), current, runs, reference);
+
+/// 今回の体重と好走時の体重の範囲との関係（6章の「好走時の範囲との関係」と同じ。内／外（上）／外（下）、好走時の体重が無ければ「好走なし」）。
+String aiWeightRelationTextOf(int weight, List<double> goodWeights) => _weightRelationText(weight, goodWeights);
+
 // ---------------------------------------------------------------------------
 // 組み立て
 // ---------------------------------------------------------------------------
@@ -279,6 +294,9 @@ String _weightRelationText(int weight, List<double> goodWeights) {
 /// - [runners] は今回の出走馬（取消の馬は出さない）。並びは馬番の順（馬番の無い馬は後ろに、渡した順のまま）。
 /// - [pastResults]・[pastRows]・[trackByRaceId] は過去の同じレースの結果・全馬の行・その日の馬場（集計_レースと物差しと同じもの）。無ければ空。
 /// - [referenceTrack] は今回の競馬場の最新の発表値（参考値）。無ければ null。
+/// - [todayValues] は今回の値（発表・予報。[aiCushionTodayValuesOf] で作る）。渡すと2章・3章・4章を値ごとに書き、5章の位置は発表（無ければ予報）の値で当てはめる。
+///   渡さない（空の）ときの出力は今までと同じ。
+// [修正] AI集計 段階4 Step4: 予報・発表の値で出し直すための引数 todayValues を足した。渡さないときの出力は変えない。設計書 5章 (v.2026.12.16+26121604)
 String aiBuildCushionYardstickMarkdown({
   required AiCurrentRace current,
   required String raceName,
@@ -288,6 +306,7 @@ String aiBuildCushionYardstickMarkdown({
   List<AiPastHorseRow> pastRows = const [],
   Map<String, TrackConditionRecord?> trackByRaceId = const {},
   TrackConditionRecord? referenceTrack,
+  List<AiTodayTrackValue> todayValues = const [],
 }) {
   final m = _Measure(current.surface == 'ダ');
   final sorted = _sortedRunners(runners);
@@ -301,10 +320,20 @@ String aiBuildCushionYardstickMarkdown({
   buf.writeln();
 
   _writeDefinitions(buf, m, current);
-  _writeReference(buf, m, referenceTrack, reference);
-  _writeRaceYardstick(buf, current, pastResults, pastRows, trackByRaceId, referenceTrack);
-  _writeHorseList(buf, m, current, sorted, reference);
-  _writeHorseSections(buf, m, current, sorted, reference);
+  // [修正] AI集計 段階4 Step4: 今回の値（発表・予報）を渡したときは2〜5章を値ごとに書く。渡さないときは今までの4行のまま (v.2026.12.16+26121604)
+  if (todayValues.isEmpty) {
+    _writeReference(buf, m, referenceTrack, reference);
+    _writeRaceYardstick(buf, current, pastResults, pastRows, trackByRaceId, referenceTrack);
+    _writeHorseList(buf, m, current, sorted, reference);
+    _writeHorseSections(buf, m, current, sorted, reference);
+  } else {
+    final main = _mainTodayValue(todayValues);
+    _writeTodayValues(buf, m, todayValues, referenceTrack, reference);
+    _writeRaceYardstick(buf, current, pastResults, pastRows, trackByRaceId, referenceTrack, todayValues: todayValues);
+    _writeHorseListToday(buf, m, current, sorted, todayValues);
+    _writeHorseSections(buf, m, current, sorted, main.value,
+        positionNote: '「走った範囲と好走した範囲」の「今回の値の位置」は${main.label}の値（${m.text(main.value)}）で当てはめる（値ごとの位置は4章）。');
+  }
   _writeWeights(buf, sorted);
   return buf.toString();
 }
@@ -379,8 +408,10 @@ void _writeRaceYardstick(
   List<RaceResult> pastResults,
   List<AiPastHorseRow> pastRows,
   Map<String, TrackConditionRecord?> trackByRaceId,
-  TrackConditionRecord? referenceTrack,
-) {
+  TrackConditionRecord? referenceTrack, {
+  // [追加] AI集計 段階4 Step4: 今回の値（発表・予報）。空なら今までと同じ (v.2026.12.16+26121604)
+  List<AiTodayTrackValue> todayValues = const [],
+}) {
   buf.writeln(aiCushionHeading3);
   buf.writeln();
   final body = aiBuildRaceCushionYardstickBody(
@@ -389,6 +420,7 @@ void _writeRaceYardstick(
     rows: pastRows,
     trackByRaceId: trackByRaceId,
     referenceTrack: referenceTrack,
+    todayValues: todayValues,
   );
   if (body.isEmpty) {
     buf.writeln(aiNoPastDataText);
@@ -443,10 +475,16 @@ void _writeHorseSections(
   _Measure m,
   AiCurrentRace current,
   List<AiCushionRunner> runners,
-  double? reference,
-) {
+  double? reference, {
+  // [追加] AI集計 段階4 Step4: 今回の値（発表・予報）で出し直すときに、位置をどの値で当てはめたかの1行。null なら書かない (v.2026.12.16+26121604)
+  String? positionNote,
+}) {
   buf.writeln(aiCushionHeading5);
   buf.writeln();
+  if (positionNote != null) {
+    buf.writeln(positionNote);
+    buf.writeln();
+  }
   for (final p in runners) {
     final r = p.base;
     final same = r.facts.sameSurfaceRuns;
@@ -606,4 +644,157 @@ String _weightChangeCell(List<AiHorseRunFact> runs) {
     if (t.total > 0) parts.add('$band:${t.text}');
   }
   return parts.isEmpty ? aiNoDataLabel : parts.join(' / ');
+}
+
+// ---------------------------------------------------------------------------
+// 今回の値（発表・予報）での出し直し（段階4。設計書 5章・15章）
+// ---------------------------------------------------------------------------
+
+// [追加] AI集計 段階4 Step4: 予報・発表の値で出し直すときの今回の値の作り方と、2章（今回の値）・4章（馬ごとの物差しの一覧）の書き方 (v.2026.12.16+26121604)
+
+/// 集計_クッション値の物差しの出し直しに渡す今回の値（発表・予報）を作る。並びは発表・予報の順。値の無いものは入れない。
+/// - 発表: [announced]（JRA のレースの日の測定）の、芝はクッション値、ダートはダートの含水率（ゴール前）。補足は「測定日 の測定」。
+/// - 予報: 芝は [predictedCushion]、ダートは [predictedMoisture]（アプリの馬場予測。AiWeatherSnapshot の値）。
+///   補足は「取得時刻 取得・起点 測定日 の測定」（[forecastFetchedAt] の「T」は空白にする。[forecastBaselineDate] が無ければ起点を書かない）。
+/// 値は小数1桁に丸める（帯・境目・近い値・位置の当てはめと表記を同じ値にするため）。
+List<AiTodayTrackValue> aiCushionTodayValuesOf({
+  required AiCurrentRace current,
+  TrackConditionRecord? announced,
+  double? predictedCushion,
+  double? predictedMoisture,
+  String? forecastFetchedAt,
+  String? forecastBaselineDate,
+}) {
+  final isDirt = current.surface == 'ダ';
+  double round1(double v) => (v * 10).round() / 10;
+  final announcedValue = isDirt ? announced?.moistureDirtGoal : announced?.cushionValue;
+  final forecastValue = isDirt ? predictedMoisture : predictedCushion;
+  final measuredDate = announced?.date.trim() ?? '';
+  final fetched = (forecastFetchedAt ?? '').trim().replaceFirst('T', ' ');
+  final baseDate = (forecastBaselineDate ?? '').trim();
+  return [
+    if (announcedValue != null)
+      AiTodayTrackValue(
+        isAnnounced: true,
+        value: round1(announcedValue),
+        note: measuredDate.isEmpty ? '測定日不明' : '$measuredDate の測定',
+      ),
+    if (forecastValue != null)
+      AiTodayTrackValue(
+        isAnnounced: false,
+        value: round1(forecastValue),
+        note: [
+          fetched.isEmpty ? '取得時刻不明' : '$fetched 取得',
+          if (baseDate.isNotEmpty) '起点 $baseDate の測定',
+        ].join('・'),
+      ),
+  ];
+}
+
+/// 主に使う今回の値（発表があれば最初の発表、無ければ最初の値）。[values] は空でないこと。
+AiTodayTrackValue _mainTodayValue(List<AiTodayTrackValue> values) =>
+    values.firstWhere((v) => v.isAnnounced, orElse: () => values.first);
+
+/// 符号つきの差（+0.1・0.0・-1.1。10倍して四捨五入した整数で引く）。
+String _signedDiffText(double a, double b) {
+  final d = (a * 10).round() - (b * 10).round();
+  final s = (d.abs() / 10).toStringAsFixed(1);
+  if (d > 0) return '+$s';
+  if (d < 0) return '-$s';
+  return s;
+}
+
+/// 近い値の範囲（例「8.8〜9.6」「6.6%〜9.6%」）。
+String _nearRangeText(_Measure m, double value) {
+  final t = (value * 10).round();
+  final w = (m.width * 10).round();
+  return '${m.text((t - w) / 10)}〜${m.text((t + w) / 10)}';
+}
+
+// ---- 2. 今回の値（発表・予報） ----
+
+void _writeTodayValues(
+  StringBuffer buf,
+  _Measure m,
+  List<AiTodayTrackValue> values,
+  TrackConditionRecord? tc,
+  double? reference,
+) {
+  buf.writeln(aiCushionHeading2);
+  buf.writeln();
+  buf.writeln('| 値 | 測定・取得 | ${m.name} | 当たる帯 | 境目 | 近い値の範囲 |');
+  buf.writeln('|---|---|---|---|---|---|');
+  for (final v in values) {
+    final border = aiNearBorderOf(v.value, m.borders, m.width);
+    final cells = [
+      v.label,
+      v.note,
+      m.text(v.value),
+      m.bandOf(v.value),
+      border == null ? '境目に近くない' : '境目に近い（境目 ${_f1(border)}${m.unit} から±${_f1(m.width)}${m.unit} 以内。隣の帯も見る）',
+      '${_nearRangeText(m, v.value)}（±${_f1(m.width)}${m.unit}）',
+    ];
+    buf.writeln('| ${cells.map(_cell).join(' | ')} |');
+  }
+  buf.writeln();
+  final announced = [
+    for (final v in values)
+      if (v.isAnnounced) v,
+  ];
+  final forecast = [
+    for (final v in values)
+      if (!v.isAnnounced) v,
+  ];
+  if (announced.isEmpty) buf.writeln('- 発表: なし（予報の値だけ）');
+  if (forecast.isEmpty) buf.writeln('- 予報: なし（発表の値だけ）');
+  if (announced.isNotEmpty && forecast.isNotEmpty) {
+    buf.writeln('- 発表−予報: ${_signedDiffText(announced.first.value, forecast.first.value)}${m.unit}');
+  }
+  final main = _mainTodayValue(values);
+  buf.writeln('- 3章・4章は値ごと（${values.map((v) => v.label).join('・')}）に当てはめる。5章の「今回の値の位置」は${main.label}の値（${m.text(main.value)}）で当てはめる。');
+  if (tc == null || reference == null) {
+    buf.writeln('- 前日までの最新の発表値（参考）: アプリに保存された値なし');
+  } else {
+    final date = tc.date.trim().isEmpty ? '日付不明' : tc.date.trim();
+    buf.writeln('- 前日までの最新の発表値（参考）: ${m.name} ${m.text(reference)}（$date）');
+  }
+  buf.writeln();
+}
+
+// ---- 4. 馬ごとの物差しの一覧（発表・予報の値ごとの列） ----
+
+void _writeHorseListToday(
+  StringBuffer buf,
+  _Measure m,
+  AiCurrentRace current,
+  List<AiCushionRunner> runners,
+  List<AiTodayTrackValue> values,
+) {
+  buf.writeln(aiCushionHeading4);
+  buf.writeln();
+  final heads = [
+    for (final v in values) ...[
+      '今回の値の位置（${v.label} ${m.text(v.value)}）',
+      '${v.label}±${_f1(m.width)}${m.unit}（${_nearRangeText(m, v.value)}）の成績',
+    ],
+  ];
+  buf.writeln('| 馬 | 同じ面の走数 | ${heads.join(' | ')} | 注記 |');
+  buf.writeln('|---|---|${'---|' * heads.length}---|');
+  for (final p in runners) {
+    final r = p.base;
+    final same = r.facts.sameSurfaceRuns;
+    final measured = same.where((f) => m.valueOf(f) != null).length;
+    final notes = [if (r.facts.hasFewRuns) aiFewRunsLabel];
+    final cells = [
+      _horseLabel(r),
+      '${same.length}走（値あり $measured・$aiNoMeasurementLabel ${same.length - measured}）',
+      for (final v in values) ...[
+        same.isEmpty ? '同じ面の走なし' : _positionText(m, current, same, v.value),
+        AiRunTally.of(same.where((f) => m.valueOf(f) != null && aiIsNear(m.valueOf(f)!, v.value, m.width))).text,
+      ],
+      notes.isEmpty ? '-' : notes.join('・'),
+    ];
+    buf.writeln('| ${cells.map(_cell).join(' | ')} |');
+  }
+  buf.writeln();
 }

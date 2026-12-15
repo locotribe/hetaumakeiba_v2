@@ -828,8 +828,9 @@ void _writeConditions(StringBuffer buf, List<AiPastHorseRow> rows, String raceDa
 // ---- 10. クッション値の物差し（レースの部分） ----
 
 // [修正] AI集計 段階2 Step3: 見出しを書かない形（集計_クッション値の物差しのレースの部分）でも使えるように withHeading を足した。今の出力は変えない (v.2026.12.15+26121503)
+// [修正] AI集計 段階4 Step4: 今回の値（発表・予報）を渡したときは参考値の行の代わりに値ごとの当たる帯と近い年を書けるように todayValues を足した。渡さないときの出力は変えない (v.2026.12.16+26121604)
 void _writeYardstick(StringBuffer buf, List<_Year> years, bool isDirt, TrackConditionRecord? reference,
-    {bool withHeading = true}) {
+    {bool withHeading = true, List<AiTodayTrackValue> todayValues = const []}) {
   if (withHeading) {
     buf.writeln(aiYardstickHeading10);
     buf.writeln();
@@ -888,6 +889,11 @@ void _writeYardstick(StringBuffer buf, List<_Year> years, bool isDirt, TrackCond
   }
   buf.writeln();
 
+  // [追加] AI集計 段階4 Step4: 今回の値（発表・予報）があれば、参考値の行の代わりに値ごとに当てはめる (v.2026.12.16+26121604)
+  if (todayValues.isNotEmpty) {
+    _writeYardstickToday(buf, home, isDirt, valueName, todayValues);
+    return;
+  }
   final refValue = valueOf(reference);
   if (reference == null || refValue == null) {
     buf.writeln('- 参考値（今回の競馬場の最新の発表値）: アプリに保存された値なし');
@@ -945,17 +951,70 @@ AiPositionCorrection? aiPositionCorrectionOf(
 
 /// 10章（クッション値の物差しのレースの部分）の本文（見出しの行を除く）。引数は [aiBuildRaceYardstickMarkdown] と同じ。
 /// 芝・ダートの判定も同じ（一番新しい年のレース結果の「コース・天候・馬場」）。過去のレース結果が無ければ空文字。
+// [修正] AI集計 段階4 Step4: 今回の値（発表・予報）[todayValues] を渡せるようにした。渡すと参考値の行の代わりに値ごとの当たる帯と近い年を書く。渡さないときの出力は変えない (v.2026.12.16+26121604)
 String aiBuildRaceCushionYardstickBody({
   required String raceId,
   required List<RaceResult> pastResults,
   required List<AiPastHorseRow> rows,
   Map<String, TrackConditionRecord?> trackByRaceId = const {},
   TrackConditionRecord? referenceTrack,
+  List<AiTodayTrackValue> todayValues = const [],
 }) {
   final years = _yearsOf(raceId, pastResults, rows, trackByRaceId);
   if (years.isEmpty) return '';
   final isDirt = _isDirtRaceInfo(years.first.result.raceInfo);
   final buf = StringBuffer();
-  _writeYardstick(buf, years, isDirt, referenceTrack, withHeading: false);
+  _writeYardstick(buf, years, isDirt, referenceTrack, withHeading: false, todayValues: todayValues);
   return buf.toString();
+}
+
+// ---------------------------------------------------------------------------
+// 段階4で使う部品（集計_クッション値の物差しの出し直し・集計_当日。この資料の出力は変えない）
+// ---------------------------------------------------------------------------
+
+// [追加] AI集計 段階4 Step4: 今回の値（発表・予報）の入れ物と、10章のレースの部分に値ごとの当たる帯と近い年を書く関数。設計書 5章・15章 (v.2026.12.16+26121604)
+
+/// 今回の値（発表・予報）の1つ。芝はクッション値、ダートはダートの含水率（ゴール前）。
+class AiTodayTrackValue {
+  /// 発表（JRA のレースの日の測定）なら true、予報（アプリの馬場予測）なら false。
+  final bool isAnnounced;
+
+  /// 値（芝はクッション値、ダートはダートの含水率〈ゴール前・%〉）。
+  final double value;
+
+  /// 測定日・取得時刻の補足（例「2026-12-13 の測定」「2026-12-13 00:30 取得・起点 2026-12-12 の測定」）。
+  final String note;
+
+  const AiTodayTrackValue({
+    required this.isAnnounced,
+    required this.value,
+    required this.note,
+  });
+
+  /// 値の名前（「発表」「予報」）。
+  String get label => isAnnounced ? '発表' : '予報';
+}
+
+/// 10章（クッション値の物差しのレースの部分）の、今回の値（発表・予報）ごとの当たる帯と近い年。値の順は [todayValues] の順。
+/// 帯・近い年の数え方は参考値の行と同じ（代替開催の年は入れない）。
+void _writeYardstickToday(
+  StringBuffer buf,
+  List<_Year> home,
+  bool isDirt,
+  String valueName,
+  List<AiTodayTrackValue> todayValues,
+) {
+  double? valueOf(TrackConditionRecord? tc) => isDirt ? tc?.moistureDirtGoal : tc?.cushionValue;
+  final width = isDirt ? aiNearMoisture : aiNearCushion;
+  for (final t in todayValues) {
+    final band = isDirt ? aiDirtMoistureBandOf(t.value) : aiCushionBandOf(t.value);
+    final near = [
+      for (final y in home)
+        if (valueOf(y.track) != null && aiIsNear(valueOf(y.track)!, t.value, width)) y,
+    ];
+    buf.writeln('- 今回の値（${t.label}）: $valueName ${_num(t.value)}（${t.note}）');
+    buf.writeln('- 当たる帯（${t.label}）: $band');
+    buf.writeln('- 近い年（${t.label}・±${_f1(width)}${isDirt ? '%' : ''}）: ${near.isEmpty ? 'なし' : near.map((y) => '${y.year}（${_num(valueOf(y.track))}）').join('、')}');
+  }
+  buf.writeln();
 }
