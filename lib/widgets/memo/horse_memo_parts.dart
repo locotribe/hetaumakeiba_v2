@@ -31,6 +31,7 @@ import 'package:hetaumakeiba_v2/logic/ai_export/ai_cushion_yardstick_builder.dar
 import 'package:hetaumakeiba_v2/logic/ai_export/ai_pedigree_markdown_builder.dart'; // [追加] AI集計 段階2 Step5 (v.2026.12.15+26121505)
 import 'package:hetaumakeiba_v2/models/ai_export/ai_race_export_bundle.dart'; // [追加] AI集計 段階2 Step5 (v.2026.12.15+26121505)
 import 'package:hetaumakeiba_v2/utils/speed_index_date_parser.dart'; // [追加] AI集計 段階2 Step5 (v.2026.12.15+26121505)
+import 'package:hetaumakeiba_v2/logic/ai_export/ai_cross_comparison_markdown_builder.dart'; // [追加] AI集計 段階3 Step4 (v.2026.12.15+26121509)
 
 // [追加] 馬詳細タブStep2: メモタブ（memo_tab.dart）のメモ入力ダイアログ・過去メモ・CSV入出力をここへ移した。
 // 見た目・文言・処理内容は移す前と同じ。馬詳細タブ（Step3）からも使う (v.2026.9.23+26092307)
@@ -446,6 +447,17 @@ Future<List<XFile>> _writeAiRaceAggregateFiles({
         pastRows: pastRows,
         trackByRaceId: trackByRaceId,
         referenceTrack: referenceTrack,
+      ),
+    ),
+    // [追加] AI集計 段階3 Step4: 5つ目（共有の順で最後）として集計_横比較と指数（md）も書いて返す。材料は集計_適性診断と同じ runner (v.2026.12.15+26121509)
+    (
+      kFilePrefixAggregateCrossComparison,
+      'md',
+      aiBuildCrossComparisonMarkdown(
+        current: current,
+        raceName: raceData.raceName,
+        runners: aptitudeRunners,
+        exportedAt: exportedAt,
       ),
     ),
   ];
