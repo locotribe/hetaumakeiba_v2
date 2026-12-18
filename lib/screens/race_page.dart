@@ -393,6 +393,8 @@ class _RacePageState extends State<RacePage> with SingleTickerProviderStateMixin
                 raceName: _predictionRaceData!.raceName,
                 // [追加] クラス判定の共通化 Step2: 出馬表のグレード欄（結果から作ったデータはレース名）から今回のクラスを作って渡す (v.2026.10.16+26101602)
                 currentRaceClass: raceClassGradeOfCurrentRace(_predictionRaceData!),
+                // [追加] 過去データ共有の移動: 「過去データを共有」に使う出馬表データ（出馬表タブの馬詳細と同じもの） (v.2026.12.17+26121701)
+                predictionRaceData: _predictionRaceData!,
               )
             else
               const Center(child: Text('出馬表データを読み込んでいます...')),

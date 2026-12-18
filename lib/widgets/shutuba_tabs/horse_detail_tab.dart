@@ -55,9 +55,9 @@ import 'package:hetaumakeiba_v2/db/repositories/race_repository.dart';
 // 項目の開閉行をやめ、見出しの下の4つのボタン（情報・血統／最終追切／中間追切／メモ）で表示を切り替える (v.2026.9.23+26092309)
 
 // [追加] AI分析データエクスポート Step4: exportAiData を追加 (v.2026.9.27+26092704)
-// [修正] AI分析データ 過去データ分離 Step3: exportPastData（過去データを共有）を追加 (v.2026.10.14+26101403)
+// [修正] 過去データ共有の移動: exportPastData（過去データを共有）を外した。過去分析タブの総合の上のボタンへ移した (v.2026.12.17+26121701)
 // [修正] AI分析データ 全データと追加データ Step2: 「追加データを共有」（exportUpdateData）を足す (v.2026.12.6+26120602)
-enum _HorseDetailMenuAction { fetchTraining, bulkEditMemos, importMemos, exportMemos, exportAiData, exportPastData, exportUpdateData }
+enum _HorseDetailMenuAction { fetchTraining, bulkEditMemos, importMemos, exportMemos, exportAiData, exportUpdateData }
 
 /// 馬のページに表示する内容（ボタンで切り替え、馬を変えても保つ）
 // [修正] 出走の意味 調教の行 Step4: 「最終追切」と「中間追切」を1つの「追切」（中間追切の画面。最終追切も時系列で入る）にまとめ、finalTraining を外した。全頭の最終追切は「全」で見る（オーナー指示） (v.2026.10.24+26102404)
@@ -517,14 +517,7 @@ class _HorseDetailTabWidgetState extends State<HorseDetailTabWidget>
           raceData: widget.predictionRaceData,
         );
         break;
-      // [追加] AI分析データ 過去データ分離 Step3 (v.2026.10.14+26101403)
-      case _HorseDetailMenuAction.exportPastData:
-        await exportPastRaceDataAsMarkdown(
-          context,
-          raceId: widget.raceId,
-          raceData: widget.predictionRaceData,
-        );
-        break;
+      // [削除] 過去データ共有の移動: 「過去データを共有」の分岐を外した（過去分析タブの総合へ移した） (v.2026.12.17+26121701)
       // [追加] AI分析データ 全データと追加データ Step2 (v.2026.12.6+26120602)
       case _HorseDetailMenuAction.exportUpdateData:
         await exportAiRaceUpdateAsMarkdown(
@@ -659,11 +652,7 @@ class _HorseDetailTabWidgetState extends State<HorseDetailTabWidget>
                 value: _HorseDetailMenuAction.exportMemos,
                 child: Text('メモをエクスポート'),
               ),
-              // [追加] AI分析データ 過去データ分離 Step3: 過去の同じレースの結果を出す (v.2026.10.14+26101403)
-              PopupMenuItem(
-                value: _HorseDetailMenuAction.exportPastData,
-                child: Text('過去データを共有'),
-              ),
+              // [削除] 過去データ共有の移動: メニューの「過去データを共有」を外した（過去分析タブの総合の上のボタンへ移した） (v.2026.12.17+26121701)
               // [追加] AI分析データエクスポート Step4 (v.2026.9.27+26092704)
               // [修正] AI分析データ 過去データ分離 Step2: 文言を「追加データを共有」にする (v.2026.10.14+26101402)
               PopupMenuItem(

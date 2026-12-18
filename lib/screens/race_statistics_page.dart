@@ -52,18 +52,23 @@ import 'package:hetaumakeiba_v2/widgets/volatility_components/gender_chart_card.
 // [追加] 年齢（3歳〜7歳以上）別の入線分布カードと、性齢から年齢を読む関数 (v.2026.10.30+26103002)
 import 'package:hetaumakeiba_v2/widgets/volatility_components/age_chart_card.dart';
 import 'package:hetaumakeiba_v2/logic/analysis/age_category.dart';
+// [追加] 過去データ共有の移動: 総合タブの上のボタンから「過去データを共有」を出す（出馬表の馬詳細タブのメニューから移した） (v.2026.12.17+26121701)
+import 'package:hetaumakeiba_v2/widgets/memo/horse_memo_parts.dart' show exportPastRaceDataAsMarkdown;
 
 class RaceStatisticsPage extends StatefulWidget {
   final String raceId;
   final String raceName;
   // [追加] クラス判定の共通化 Step2: 人気妙味の基準にする今回のクラス。出馬表（race_page）で raceClassGradeOfCurrentRace から作って渡す (v.2026.10.16+26101602)
   final RaceClassGrade currentRaceClass;
+  // [追加] 過去データ共有の移動: 「過去データを共有」に渡す出馬表データ。出馬表（race_page）が持つもの（馬詳細タブのメニューで使っていたものと同じデータ）を渡す (v.2026.12.17+26121701)
+  final PredictionRaceData predictionRaceData;
 
   const RaceStatisticsPage({
     super.key,
     required this.raceId,
     required this.raceName,
     required this.currentRaceClass,
+    required this.predictionRaceData,
   });
 
   @override
@@ -349,6 +354,15 @@ class _RaceStatisticsPageState extends State<RaceStatisticsPage> {
     }
   }
 
+  // [追加] 過去データ共有の移動: 総合タブの「過去データを共有」。中身は馬詳細タブのメニューにあったときと同じ（過去レースは押したときにDBから読み直す） (v.2026.12.17+26121701)
+  Future<void> _sharePastData() async {
+    await exportPastRaceDataAsMarkdown(
+      context,
+      raceId: widget.raceId,
+      raceData: widget.predictionRaceData,
+    );
+  }
+
   void _refetchDetailedData() {
     _startFetchingProcess();
   }
@@ -462,25 +476,43 @@ class _RaceStatisticsPageState extends State<RaceStatisticsPage> {
                   return TabBarView(
                     children: [
                       // 総合
-                      VolatilityAnalysisTab(
-                        targetRaceIds: stats.analyzedRacesList.map((e) => e['raceId'] as String).toList(),
-                        // [修正] 統計由来7 + バンドル由来5 の計12ファクターを横断集計 (v.2026.9.5+26090506)
-                        headerWidget: factorCandidates.isEmpty
-                            ? null
-                            : FactorHitMatrixCard(
-                                results: {
-                                  ...factorCandidates,
-                                  ..._bundleFactors,
-                                },
-                                factorOrder: const [
-                                  ...FactorCandidateSelector.factorKeys,
-                                  ...BundleFactorSelector.factorKeys,
-                                ],
-                                factorLabels: const {
-                                  ...FactorCandidateSelector.factorLabels,
-                                  ...BundleFactorSelector.factorLabels,
-                                },
+                      // [修正] 過去データ共有の移動: 総合タブの上に「過去データを共有」のボタンを置き、スクロールしても上に残す（分析対象タブの「再選択・更新」ボタンと同じ置き方） (v.2026.12.17+26121701)
+                      Column(
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.all(8.0),
+                            child: SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton.icon(
+                                onPressed: _sharePastData,
+                                icon: const Icon(Icons.share),
+                                label: const Text('過去データを共有'),
                               ),
+                            ),
+                          ),
+                          Expanded(
+                            child: VolatilityAnalysisTab(
+                              targetRaceIds: stats.analyzedRacesList.map((e) => e['raceId'] as String).toList(),
+                              // [修正] 統計由来7 + バンドル由来5 の計12ファクターを横断集計 (v.2026.9.5+26090506)
+                              headerWidget: factorCandidates.isEmpty
+                                  ? null
+                                  : FactorHitMatrixCard(
+                                      results: {
+                                        ...factorCandidates,
+                                        ..._bundleFactors,
+                                      },
+                                      factorOrder: const [
+                                        ...FactorCandidateSelector.factorKeys,
+                                        ...BundleFactorSelector.factorKeys,
+                                      ],
+                                      factorLabels: const {
+                                        ...FactorCandidateSelector.factorLabels,
+                                        ...BundleFactorSelector.factorLabels,
+                                      },
+                                    ),
+                            ),
+                          ),
+                        ],
                       ),
                       // 1. 配当
                       _buildTabContent(child: Column(children: [
