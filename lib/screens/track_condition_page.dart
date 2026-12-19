@@ -31,6 +31,8 @@ class _TrackConditionPageState extends State<TrackConditionPage> {
   Map<String, int> _meetingKai = {};
   // [追加] 会場名をキーに、保存してある JRA の開催の情報（その会場でいちばん新しい開催日のもの） (v.2026.12.19+26121902)
   Map<String, JraBabaMeeting> _jraMeetings = {};
+  // [追加] 色分け案A: 保存してある JRA 公式の測定ごとの馬場状態（キーは競馬場コード＋測定日） (v.2026.12.19+26121903)
+  Map<String, JraMeasurementState> _jraStates = {};
   bool _isSyncing = false;
   bool _needsCloudSync = false;
   String _lastUpdatedTime = "--:--";
@@ -187,7 +189,13 @@ class _TrackConditionPageState extends State<TrackConditionPage> {
         latestByName[meeting.venueName] = meeting;
       }
     }
-    if (mounted) setState(() => _jraMeetings = latestByName);
+    // [修正] 公式の測定ごとの馬場状態も一緒に入れる (v.2026.12.19+26121903)
+    if (mounted) {
+      setState(() {
+        _jraMeetings = latestByName;
+        _jraStates = data.states;
+      });
+    }
     return data;
   }
 
@@ -270,6 +278,16 @@ class _TrackConditionPageState extends State<TrackConditionPage> {
         ),
       ),
     );
+  }
+
+  // [追加] 色分け案A: その会場の、測定日（YYYY-MM-DD）→ JRA 公式の馬場状態 (v.2026.12.19+26121903)
+  Map<String, JraMeasurementState> _jraStatesFor(String courseName) {
+    final String? code = _getCourseCode(courseName);
+    if (code == null) return const <String, JraMeasurementState>{};
+    return {
+      for (final state in _jraStates.values)
+        if (state.venueCode == code) state.date: state,
+    };
   }
 
   // [追加] カードの下に出す「開催の情報」。保存してある開催が、カードの開催（回次）と同じときだけ出す。無ければ null (v.2026.12.19+26121902)
@@ -384,6 +402,8 @@ class _TrackConditionPageState extends State<TrackConditionPage> {
                               key: ValueKey(courseName),
                               meetingHistory: history,
                               lastUpdatedTime: _lastUpdatedTime,
+                              // [追加] 色分け案A: JRA 公式の測定ごとの馬場状態 (v.2026.12.19+26121903)
+                              officialStates: _jraStatesFor(courseName),
                             );
                       final Widget? jraPanel = _buildJraPanel(courseName);
                       if (jraPanel == null) return card;
