@@ -14,6 +14,8 @@ import 'package:hetaumakeiba_v2/logic/track_condition_active_filter.dart';
 import 'package:hetaumakeiba_v2/models/jra_baba_info_model.dart';
 import 'package:hetaumakeiba_v2/services/jra_baba_info_service.dart';
 import 'package:hetaumakeiba_v2/widgets/jra_meeting_info_panel.dart';
+// [追加] JRA発表の取り込みと表示 Step7: カード上部の「JRA発表」の行に使う、開催日ごとの JRA 発表の馬場状態 (v.2026.12.19+26121907)
+import 'package:hetaumakeiba_v2/logic/track_condition_header.dart';
 
 // [修正] 馬場状態をカードリストで表示する専用ページ。開催ごとのトレンドグラフ対応のため保持データをMapに変更 (v.2026.7.28+26072809)
 class TrackConditionPage extends StatefulWidget {
@@ -31,6 +33,8 @@ class _TrackConditionPageState extends State<TrackConditionPage> {
   Map<String, int> _meetingKai = {};
   // [追加] 会場名をキーに、保存してある JRA の開催の情報（その会場でいちばん新しい開催日のもの） (v.2026.12.19+26121902)
   Map<String, JraBabaMeeting> _jraMeetings = {};
+  // [追加] JRA発表の取り込みと表示 Step7: 保存してある JRA の開催の情報すべて（開催日ごとの発表をカード上部に出すため） (v.2026.12.19+26121907)
+  List<JraBabaMeeting> _jraAllMeetings = const <JraBabaMeeting>[];
   // [追加] 色分け案A: 保存してある JRA 公式の測定ごとの馬場状態（キーは競馬場コード＋測定日） (v.2026.12.19+26121903)
   Map<String, JraMeasurementState> _jraStates = {};
   bool _isSyncing = false;
@@ -194,6 +198,8 @@ class _TrackConditionPageState extends State<TrackConditionPage> {
       setState(() {
         _jraMeetings = latestByName;
         _jraStates = data.states;
+        // [追加] JRA発表の取り込みと表示 Step7 (v.2026.12.19+26121907)
+        _jraAllMeetings = data.meetings.values.toList();
       });
     }
     return data;
@@ -288,6 +294,13 @@ class _TrackConditionPageState extends State<TrackConditionPage> {
       for (final state in _jraStates.values)
         if (state.venueCode == code) state.date: state,
     };
+  }
+
+  // [追加] JRA発表の取り込みと表示 Step7: その会場の、開催日（YYYY-MM-DD）→ JRA 発表の芝・ダートの馬場状態 (v.2026.12.19+26121907)
+  Map<String, JraDayGoing> _jraDayGoingsFor(String courseName) {
+    final String? code = _getCourseCode(courseName);
+    if (code == null) return const <String, JraDayGoing>{};
+    return latestJraGoingByDate(_jraAllMeetings, code);
   }
 
   // [追加] カードの下に出す「開催の情報」。保存してある開催が、カードの開催（回次）と同じときだけ出す。無ければ null (v.2026.12.19+26121902)
@@ -404,6 +417,8 @@ class _TrackConditionPageState extends State<TrackConditionPage> {
                               lastUpdatedTime: _lastUpdatedTime,
                               // [追加] 色分け案A: JRA 公式の測定ごとの馬場状態 (v.2026.12.19+26121903)
                               officialStates: _jraStatesFor(courseName),
+                              // [追加] JRA発表の取り込みと表示 Step7: カード上部の「JRA発表」の行 (v.2026.12.19+26121907)
+                              jraDayGoings: _jraDayGoingsFor(courseName),
                             );
                       final Widget? jraPanel = _buildJraPanel(courseName);
                       if (jraPanel == null) return card;

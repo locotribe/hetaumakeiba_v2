@@ -5,6 +5,8 @@ import 'package:hetaumakeiba_v2/models/track_conditions_model.dart';
 import 'package:hetaumakeiba_v2/utils/track_constants.dart';
 // [追加] 色分け案A: JRA が出した公式の馬場状態を点の色に使う (v.2026.12.19+26121903)
 import 'package:hetaumakeiba_v2/models/jra_baba_info_model.dart';
+// [追加] JRA発表の取り込みと表示 Step7: カード上部の JRA 発表・含水率からの2行の文字づくり (v.2026.12.19+26121907)
+import 'package:hetaumakeiba_v2/logic/track_condition_header.dart';
 
 enum ChartType { cushion, turfMoisture, dirtMoisture }
 
@@ -13,12 +15,15 @@ class TrackConditionCard extends StatefulWidget {
   final String lastUpdatedTime;
   // [追加] 測定日（YYYY-MM-DD）→ JRA が出した公式の馬場状態。クッション値のグラフの点の色に使う。無い日は含水率からの判定色（薄い点） (v.2026.12.19+26121903)
   final Map<String, JraMeasurementState> officialStates;
+  // [追加] JRA発表の取り込みと表示 Step7: 開催日（YYYY-MM-DD）→ JRA 発表の芝・ダートの馬場状態。カード上部の「JRA発表」の行に使う。無い日は officialStates で補う (v.2026.12.19+26121907)
+  final Map<String, JraDayGoing> jraDayGoings;
 
   const TrackConditionCard({
     super.key,
     required this.meetingHistory,
     required this.lastUpdatedTime,
     this.officialStates = const <String, JraMeasurementState>{},
+    this.jraDayGoings = const <String, JraDayGoing>{},
   });
 
   @override
@@ -253,13 +258,14 @@ class _TrackConditionCardState extends State<TrackConditionCard> {
     final courseName = _getCourseName(latestRecord.trackConditionId);
     final jpWeekday = _getJapaneseWeekday(latestRecord.weekDay);
     final dateFull = latestRecord.date.replaceAll("-", "/");
-    final venueCode = _getVenueCode(latestRecord.trackConditionId);
-
-    double maxTurf = math.max(latestRecord.moistureTurfGoal ?? 0.0, latestRecord.moistureTurf4c ?? 0.0);
-    String turfCond = maxTurf > 0 ? TrackConstants.evaluateTrackCondition(venueCode, '芝', maxTurf) : '-';
-    double maxDirt = math.max(latestRecord.moistureDirtGoal ?? 0.0, latestRecord.moistureDirt4c ?? 0.0);
-    String dirtCond = maxDirt > 0 ? TrackConstants.evaluateTrackCondition(venueCode, 'ダ', maxDirt) : '-';
     String cushionEval = latestRecord.cushionValue != null ? TrackConstants.getCushionEvaluation(latestRecord.cushionValue!) : '';
+    // [修正] JRA発表の取り込みと表示 Step7: カード上部は JRA 発表の値だけを出す（JRA 発表＝その日の開催の発表。無ければその日の測定の公式の馬場状態。どちらも無い面は「-」）。含水率からの判定は出さない (v.2026.12.19+26121907)
+    final JraMeasurementState? officialOfDay = widget.officialStates[latestRecord.date];
+    final String headerText = buildTrackConditionHeaderText(
+      announced: widget.jraDayGoings[latestRecord.date],
+      officialTurf: JraMeasurementState.stateLabel(officialOfDay?.turfState),
+      officialDirt: JraMeasurementState.stateLabel(officialOfDay?.dirtState),
+    );
 
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
@@ -275,7 +281,8 @@ class _TrackConditionCardState extends State<TrackConditionCard> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text('$courseName競馬場', style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
-                Expanded(child: Center(child: Text('芝: $turfCond ダ: $dirtCond', style: const TextStyle(color: Colors.greenAccent, fontSize: 12, fontWeight: FontWeight.bold)))),
+                // [修正] JRA発表の取り込みと表示 Step7: 見出しは今までの形（「芝: ○ ダ: ○」の1行）のまま、値を JRA 発表にした (v.2026.12.19+26121907)
+                Expanded(child: Center(child: Text(headerText, style: const TextStyle(color: Colors.greenAccent, fontSize: 12, fontWeight: FontWeight.bold)))),
                 Text('$dateFull $jpWeekday', style: const TextStyle(color: Colors.white70, fontSize: 12)),
               ],
             ),
