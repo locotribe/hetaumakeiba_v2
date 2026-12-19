@@ -10,6 +10,8 @@ import 'package:hetaumakeiba_v2/models/track_conditions_model.dart';
 // [追加] 各馬ラップ（JRA公式PDF） 追加データへの出力 (v.2026.12.2+26120205)
 import 'package:hetaumakeiba_v2/models/horse_race_lap_model.dart';
 import 'package:hetaumakeiba_v2/logic/ai_export/ai_prize_summary.dart';
+// [追加] JRA発表の取り込みと表示 Step5: JRA 発表の行・章と、アプリの予報・計算の行を作る純粋な関数 (v.2026.12.19+26121905)
+import 'package:hetaumakeiba_v2/logic/ai_export/ai_jra_announcement.dart';
 import 'package:hetaumakeiba_v2/logic/earned_prize_calculator.dart';
 import 'package:hetaumakeiba_v2/utils/track_constants.dart';
 // [追加] AI分析データ デビュー: デビュー戦（戦績でいちばん古い走）を決める既存の関数を使う (v.2026.10.25+26102503)
@@ -93,6 +95,7 @@ String _aiInstructionHeader() {
 - デビュー: その馬の戦績でいちばん古い走（日付 開催 レース名（距離・頭数）/ 着順 / 馬体重）。戦績が無ければ「-」。生年月日は「血統詳細」の「誕生」にあり、今回やデビューのときの月齢はそこから数える。
 - コース情報: 周長・区間の距離（スタートからのm）・標高。標高はコースデータ上の相対値(m)で、勾配は区間内の平均。
 - 開催中の馬場推移: 同じ開催のJRA発表値（クッション値と、含水率 G=ゴール前/4C=4コーナー）を古い順に並べたもの。
+- JRA発表（レース概要の「天候（JRA発表）」「馬場（JRA発表）」「前の発表」と、章「JRA発表の開催情報」）: JRAの馬場情報ページの発表の文字そのもの。時点（「12月19日（土曜）8時現在」など）が付く。「前の発表」は、いちばん新しい発表より前の発表。「天候（アプリ予報）」「馬場（アプリ計算）」はアプリが予報と測定から出した値で、JRAの発表ではない（含水率から出した馬場は、当日の測定があるときだけ。予測は上の「天気・馬場予測」と同じ）。JRAの発表と出馬表の「天候・馬場」が食い違うときは、時点の新しい方を読む。JRAの発表が取れていないときは「未発表（JRAの発表をまだ取れていない）」と出る。
 - 天気・馬場予測: 取得時刻の時点の天気予報と、それを使ったアプリの推定（予測含水率など）。確定値ではない。風速は m/s（元データの km/h を換算）。「予測含水率の根拠」（起点の測定・起点から発走までの雨（実測と予報）・雨による変化・時間による変化の内訳）も出す。
 - 過去走の印・メモ／過去レースのAI予想・レース総評: 過去のレースで、ユーザーやAIがレース前・レース後に書いた見立て（事実ではない）。着順と照らして当たり外れを判断の材料にする。今回のレースのものは含まない。AI予想・レース総評は、本文の各行の先頭に「> 」を付けて全文を載せる。
 - 過去データ（別ファイル）: アプリに取り込んだ過去の同じレースの結果（取り込んだ年だけ。新しい順）。各年のコース・天候・馬場、レース当日のJRA発表の馬場（クッション値・含水率。古い年は測定データなし）、ラップ、コーナー通過順、全着順（着順・枠・馬番・馬名・性齢・斤量・騎手・タイム・着差・通過・上り・単勝・人気・馬体重・調教師）、払戻。列・記号（コーナー通過順の記号など）の読み方は過去データの先頭にある。末尾には、過去の出走馬を父・母父ごとに数えた表（アプリの集計）もある。
@@ -165,6 +168,8 @@ String buildRaceFullAiMarkdown({
   if (raceData.courseInOut != null) course.write(' ${raceData.courseInOut!}');
   buf.writeln('- コース: ${course.isEmpty ? '-' : course.toString().trim()}');
   buf.writeln('- 天候: ${_t(raceData.weather)} / 馬場: ${_t(raceData.trackCondition)}');
+  // [追加] JRA発表の取り込みと表示 Step5 (v.2026.12.19+26121905)
+  _writeJraOverviewLines(buf, raceData, bundle);
   buf.writeln(
       '- 開催回/日目: ${_i(raceData.holdingTimes)}回 ${_i(raceData.holdingDays)}日目 / カテゴリ: ${_t(raceData.raceCategory)}');
   buf.writeln(
@@ -188,6 +193,8 @@ String buildRaceFullAiMarkdown({
   // [追加] AI分析データ 天気・コース追加 Step4: コース情報・開催中の馬場推移・天気/馬場予測 (v.2026.10.11+26101104)
   _renderCourseSection(buf, raceData, bundle, grain);
   _renderMeetingTrackSection(buf, raceData, bundle, grain);
+  // [追加] JRA発表の取り込みと表示 Step5: 章「JRA発表の開催情報」。粒度が「要約」のときは出さない (v.2026.12.19+26121905)
+  if (grain != AiExportGrain.summary) _renderJraMeetingSection(buf, bundle);
   _renderWeatherSection(buf, raceData, bundle, grain);
 
   // [削除] AI分析データ 過去データ分離 Step2: 過去10年傾向（アプリの集計表）は出さない。過去の結果は「過去データ」で出す (v.2026.10.14+26101402)
@@ -274,6 +281,8 @@ String buildRaceUpdateAiMarkdown({
   buf.writeln(
       '- 開催: ${_t(raceData.raceDate)} / ${_t(raceData.venue)} / ${_t(raceData.raceNumber)}R');
   buf.writeln('- 天候: ${_t(raceData.weather)} / 馬場: ${_t(raceData.trackCondition)}');
+  // [追加] JRA発表の取り込みと表示 Step5 (v.2026.12.19+26121905)
+  _writeJraOverviewLines(buf, raceData, bundle);
   buf.writeln(
       '- 頭数: ${_i(raceData.horseCount)} / 発走: ${_t(raceData.startTime)}');
   final tc = bundle.trackCondition;
@@ -288,6 +297,8 @@ String buildRaceUpdateAiMarkdown({
 
   // 開催中の馬場推移・天気・馬場予測（全データの「全部」と同じ）
   _renderMeetingTrackSection(buf, raceData, bundle, AiExportGrain.full);
+  // [追加] JRA発表の取り込みと表示 Step5 (v.2026.12.19+26121905)
+  _renderJraMeetingSection(buf, bundle);
   _renderWeatherSection(buf, raceData, bundle, AiExportGrain.full);
 
   // 出走馬一覧（全データと同じ表）
@@ -762,6 +773,51 @@ void _renderCourseSection(StringBuffer buf, PredictionRaceData raceData,
     }
   }
   buf.writeln();
+}
+
+// [追加] JRA発表の取り込みと表示 Step5: レース概要に出す JRA 発表の行（天候・馬場・前の発表）と、アプリの予報・計算の行 (v.2026.12.19+26121905)
+void _writeJraOverviewLines(StringBuffer buf, PredictionRaceData raceData, AiRaceExportBundle bundle) {
+  for (final line in aiJraOverviewLines(bundle.jraMeeting)) {
+    buf.writeln(line);
+  }
+  for (final line in aiAppCalcLines(raceData, bundle)) {
+    buf.writeln(line);
+  }
+}
+
+// [追加] JRA発表の取り込みと表示 Step5: アプリの予報・計算の行（「天候（アプリ予報）」「馬場（アプリ計算）」）。追加データ・全データの概要と、集計_当日の2章で使う (v.2026.12.19+26121905)
+List<String> aiAppCalcLines(PredictionRaceData raceData, AiRaceExportBundle bundle) {
+  final w = bundle.weatherSnapshot;
+  final tc = bundle.trackCondition;
+  final trackType = raceData.trackType ?? '';
+  final isDirt = trackType.contains('ダ');
+  final isJump = trackType.contains('障');
+  final venueCode = raceData.raceId.length >= 6 ? raceData.raceId.substring(4, 6) : '';
+  return [
+    aiAppForecastLine(
+      forecastWeatherText: w?.raceTime.weatherText,
+      forecastFetchedAt: w?.fetchedAt,
+      startTime: raceData.startTime,
+      unavailableReason: bundle.weatherUnavailableReason,
+    ),
+    aiAppGoingLine(
+      venueCode: venueCode,
+      isDirt: isDirt,
+      isJump: isJump,
+      measuredGoal: tc == null ? null : (isDirt ? tc.moistureDirtGoal : tc.moistureTurfGoal),
+      measured4c: tc == null ? null : (isDirt ? tc.moistureDirt4c : tc.moistureTurf4c),
+      predictedCondition: w?.jraCondition,
+      predictedLeaning: w?.jraLeaning,
+      predictedMoisture: w?.predictedMoisture,
+    ),
+  ];
+}
+
+// [追加] JRA発表の取り込みと表示 Step5: 章「JRA発表の開催情報」 (v.2026.12.19+26121905)
+void _renderJraMeetingSection(StringBuffer buf, AiRaceExportBundle bundle) {
+  for (final line in aiJraMeetingSectionLines(bundle.jraMeeting)) {
+    buf.writeln(line);
+  }
 }
 
 void _renderMeetingTrackSection(StringBuffer buf, PredictionRaceData raceData,

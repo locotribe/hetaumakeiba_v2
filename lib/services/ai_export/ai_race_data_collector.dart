@@ -20,6 +20,10 @@ import 'package:hetaumakeiba_v2/db/repositories/course_preset_repository.dart';
 import 'package:hetaumakeiba_v2/db/repositories/race_repository.dart';
 import 'package:hetaumakeiba_v2/logic/ai_export/ai_course_profile.dart';
 import 'package:hetaumakeiba_v2/logic/ai_export/ai_weather_snapshot.dart';
+// [追加] JRA発表の取り込みと表示 Step5: JRA の馬場情報（取り直す日の判定・保存済みの値の読み出し）(v.2026.12.19+26121905)
+import 'package:hetaumakeiba_v2/logic/jra_going_tile.dart';
+import 'package:hetaumakeiba_v2/models/jra_baba_info_model.dart';
+import 'package:hetaumakeiba_v2/services/jra_baba_info_service.dart';
 import 'package:hetaumakeiba_v2/logic/analysis/course_preset_id_resolver.dart';
 import 'package:hetaumakeiba_v2/services/open_meteo_service.dart';
 // [追加] 馬場予測の天気材料の見直し Step3: 馬場予測に使う雨の材料 (v.2026.11.18+26111803)
@@ -387,6 +391,20 @@ class AiRaceDataCollector {
       }
     }
 
+    // [追加] JRA発表の取り込みと表示 Step5: JRA の馬場情報を用意する。レース日が今日から2日後までの JRA のレースは、共有の直前に JRA のページを取り直す（8秒で打ち切る）。過去のレースなどは保存済みの値を読むだけ。取れない・失敗・JRA 以外の競馬場のときは null（資料には「取得なし」と出る）。例外は出さない (v.2026.12.19+26121905)
+    JraBabaMeeting? jraMeeting;
+    try {
+      final jraRaceDateKeyValue = jraRaceDateKey(raceDate);
+      if (raceId.length >= 6 && jraRaceDateKeyValue != null && isJraVenueCode(raceId.substring(4, 6))) {
+        if (shouldRefreshJra(jraRaceDateKeyValue, _now())) {
+          await JraBabaInfoService.refresh().timeout(const Duration(seconds: 8), onTimeout: () => false);
+        }
+        jraMeeting = await JraBabaInfoService.loadMeeting(raceId.substring(4, 6), jraRaceDateKeyValue);
+      }
+    } catch (_) {
+      jraMeeting = null;
+    }
+
     return composeBundle(
       raceId: raceId,
       raceName: raceName,
@@ -418,6 +436,8 @@ class AiRaceDataCollector {
       latestVenueTrackCondition: latestVenueTrackCondition,
       weatherSnapshot: weatherSnapshot,
       weatherUnavailableReason: weatherUnavailableReason,
+      // [追加] JRA発表の取り込みと表示 Step5 (v.2026.12.19+26121905)
+      jraMeeting: jraMeeting,
     );
   }
 
@@ -489,6 +509,8 @@ class AiRaceDataCollector {
     TrackConditionRecord? latestVenueTrackCondition,
     AiWeatherSnapshot? weatherSnapshot,
     String? weatherUnavailableReason,
+    // [追加] JRA発表の取り込みと表示 Step5 (v.2026.12.19+26121905)
+    JraBabaMeeting? jraMeeting,
     // [追加] 過去レースの印・メモ Step1: 今回のレース（[raceId]）のものと中身の無いものは、ここで取り除く (v.2026.10.12+26101203)
     Map<String, Map<String, AiPastRaceNote>> pastNotesByHorse = const {},
     Map<String, AiPastRaceMemo> pastRaceMemos = const {},
@@ -536,6 +558,8 @@ class AiRaceDataCollector {
       latestVenueTrackCondition: latestVenueTrackCondition,
       weatherSnapshot: weatherSnapshot,
       weatherUnavailableReason: weatherUnavailableReason,
+      // [追加] JRA発表の取り込みと表示 Step5 (v.2026.12.19+26121905)
+      jraMeeting: jraMeeting,
       pastRaceMemos: {
         for (final entry in pastRaceMemos.entries)
           if (entry.key != raceId && !entry.value.isEmpty)

@@ -16,6 +16,8 @@ import 'package:hetaumakeiba_v2/models/track_conditions_model.dart';
 import 'package:hetaumakeiba_v2/logic/ai_export/ai_course_profile.dart';
 import 'package:hetaumakeiba_v2/logic/ai_export/ai_weather_snapshot.dart';
 import 'package:hetaumakeiba_v2/models/course_preset_model.dart';
+// [追加] JRA発表の取り込みと表示 Step5: レースの開催日の JRA の馬場情報（天候・馬場状態の発表・週間情報など）(v.2026.12.19+26121905)
+import 'package:hetaumakeiba_v2/models/jra_baba_info_model.dart';
 
 // [追加] 過去レースの印・メモ Step1: 過去レースで付けた印・メモの入れ物。今回のレースのものは入れない (v.2026.10.12+26101203)
 bool _aiBlank(String? v) => v == null || v.trim().isEmpty;
@@ -147,6 +149,9 @@ class AiRaceExportBundle {
   /// 天気が取れなかった理由（取れたときは null）。
   final String? weatherUnavailableReason;
 
+  // [追加] JRA発表の取り込みと表示 Step5: レースの開催日の JRA の馬場情報。取れていなければ null (v.2026.12.19+26121905)
+  final JraBabaMeeting? jraMeeting;
+
   // [追加] 過去レースの印・メモ Step1: 出走馬の過去走のレースごとの、AIの予想・レース総評。キー=過去走のraceId。今回のレースと中身の無いものは入れない (v.2026.10.12+26101203)
   final Map<String, AiPastRaceMemo> pastRaceMemos;
 
@@ -164,6 +169,8 @@ class AiRaceExportBundle {
     this.latestVenueTrackCondition,
     this.weatherSnapshot,
     this.weatherUnavailableReason,
+    // [追加] JRA発表の取り込みと表示 Step5 (v.2026.12.19+26121905)
+    this.jraMeeting,
     this.pastRaceMemos = const {},
   });
 }

@@ -15,6 +15,8 @@ import 'package:share_plus/share_plus.dart';
 import 'package:hetaumakeiba_v2/utils/memo_csv_util.dart'; // [追加] CSVメモ入出力改善 (v.2026.9.24+26092401)
 import 'package:hetaumakeiba_v2/services/ai_export/ai_race_data_collector.dart'; // [追加] AI分析データエクスポート Step4 (v.2026.9.27+26092704)
 import 'package:hetaumakeiba_v2/logic/ai_export/ai_race_full_markdown_builder.dart'; // [追加] AI分析データエクスポート Step4 (v.2026.9.27+26092704)
+// [追加] JRA発表の取り込みと表示 Step5: 集計_当日に出す JRA 発表の行 (v.2026.12.19+26121905)
+import 'package:hetaumakeiba_v2/logic/ai_export/ai_jra_announcement.dart' show aiJraTodayLines, aiJraGoingForSurface;
 import 'package:hetaumakeiba_v2/logic/ai_export/citation_sanitizer.dart'; // [追加] T8: 引用記号除去
 import 'package:hetaumakeiba_v2/db/repositories/race_repository.dart'; // [追加] AI分析データ 過去データ分離 Step3 (v.2026.10.14+26101403)
 import 'package:hetaumakeiba_v2/db/repositories/race_statistics_repository.dart'; // [追加] AI分析データ 過去データ分離 Step3 (v.2026.10.14+26101403)
@@ -729,6 +731,12 @@ Future<List<XFile>> _writeAiRaceUpdateAggregateFiles({
         startTime: raceData.startTime,
         forecast: snapshot == null ? null : AiTodayForecast.fromSnapshot(snapshot),
         forecastUnavailableReason: bundle.weatherUnavailableReason,
+        // [追加] JRA発表の取り込みと表示 Step5: JRA 発表の行（2章）と、4章・6章の今回の馬場状態に使う JRA 発表 (v.2026.12.19+26121905)
+        jraLines: [
+          ...aiJraTodayLines(bundle.jraMeeting, current.surface),
+          ...aiAppCalcLines(raceData, bundle),
+        ],
+        jraGoing: aiJraGoingForSurface(bundle.jraMeeting, current.surface),
       ),
     ),
   ];

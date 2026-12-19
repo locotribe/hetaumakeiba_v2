@@ -305,10 +305,13 @@ List<({String name, String unit, double? Function(TrackConditionRecord r) of})> 
     ];
 
 /// 道悪の行も見るときの理由（馬場状態〈発表〉または予報のJRA基準が稍重以上）。どちらも当たらなければ空。
-List<String> _badGoingReasons(String? going, AiTodayForecast? forecast) {
+List<String> _badGoingReasons(String? going, AiTodayForecast? forecast, [String? jraGoing]) {
   final g = (going ?? '').trim();
   final j = (forecast?.jraCondition ?? '').trim();
+  // [追加] JRA発表の取り込みと表示 Step5: JRA 発表の馬場状態（今回の面）が稍重以上のときも理由に入れる (v.2026.12.19+26121905)
+  final jg = (jraGoing ?? '').trim();
   return [
+    if (jg.isNotEmpty && aiIsBadGoing(jg)) '馬場状態（JRA発表）: $jg',
     if (g.isNotEmpty && aiIsBadGoing(g)) '馬場状態（発表）: $g',
     if (j.isNotEmpty && aiIsBadGoing(j)) '予報のJRA基準: $j${forecast?.jraLeaning ?? ''}',
   ];
@@ -327,6 +330,7 @@ List<String> _badGoingReasons(String? going, AiTodayForecast? forecast) {
 /// - [going]・[weather] は出馬表の馬場状態・天候（発表後の更新で入る。無ければ「未発表」）。[startTime] は発走時刻。
 /// - [forecast] は天気・馬場予測（[AiTodayForecast.fromSnapshot] で作る）。取れなかったときは null で、理由を [forecastUnavailableReason] に渡す。
 /// - [exportedAt] は出力日時。
+/// - [jraLines] は2章の天候（出馬表）の次に足す行（JRA発表の馬場状態・天候・アプリ計算。無ければ足さない）。[jraGoing] は JRA 発表の今回の面の馬場状態で、読めていれば4章の道悪の判定と6章の今回の馬場状態に、出馬表の値より先に使う。// [追加] JRA発表の取り込みと表示 Step5 (v.2026.12.19+26121905)
 String aiBuildTodayMarkdown({
   required AiCurrentRace current,
   required String raceName,
@@ -340,6 +344,9 @@ String aiBuildTodayMarkdown({
   String? startTime,
   AiTodayForecast? forecast,
   String? forecastUnavailableReason,
+  // [追加] JRA発表の取り込みと表示 Step5 (v.2026.12.19+26121905)
+  List<String> jraLines = const [],
+  String? jraGoing,
 }) {
   final main = _Main(current.surface == 'ダ');
   final mainValues = aiCushionTodayValuesOf(
@@ -363,11 +370,11 @@ String aiBuildTodayMarkdown({
   buf.writeln();
 
   _writeDefinitions(buf, main, current, active.length, all.length - active.length);
-  _writeAnnounced(buf, main, current, announced, meetingTrackHistory, latestTrack, going, weather);
+  _writeAnnounced(buf, main, current, announced, meetingTrackHistory, latestTrack, going, weather, jraLines);  // [修正] JRA発表の取り込みと表示 Step5 (v.2026.12.19+26121905)
   _writeForecast(buf, main, announced, startTime, forecast, forecastUnavailableReason);
-  _writeAppliedRows(buf, main, mainValues, turfValues, going, forecast);
+  _writeAppliedRows(buf, main, mainValues, turfValues, going, forecast, jraGoing);  // [修正] JRA発表の取り込みと表示 Step5 (v.2026.12.19+26121905)
   _writeHorseRanges(buf, main, current, active, mainValues, turfValues);
-  _writeGoingRecords(buf, current, active, going, forecast);
+  _writeGoingRecords(buf, current, active, going, forecast, jraGoing);  // [修正] JRA発表の取り込みと表示 Step5 (v.2026.12.19+26121905)
   _writeEntries(buf, active, all);
   _writeWeights(buf, active);
   return buf.toString();
@@ -397,7 +404,7 @@ void _writeDefinitions(StringBuffer buf, _Main main, AiCurrentRace current, int 
   buf.writeln('- 範囲: 最小〜最大（端の値も除かない。走数つき）。範囲が1走だけで決まるときは「1走のみ」と書き、幅として扱わない。');
   buf.writeln('- 今回の値の位置: 好走した範囲の「内」（端と同じも内）・「外（上）」「外（下）」、走った範囲の外は「未経験（上）」「未経験（下）」。走った範囲の中で好走が無ければ「好走なし」。${main.isDirt ? 'ダートの含水率は全部の走で当てはめる' : 'クッション値は同じ競馬場→同じ芝の種類→全部の走の順に当てはめる'}（集計_クッション値の物差しの4章と同じ）。');
   buf.writeln('- 上限・下限は、その馬が実際に走って結果を出した値の範囲という事実で、適性の限界ではない。範囲の外は未経験で、苦手とは扱わない。');
-  buf.writeln('- 馬場状態ごとの成績: 今回と同じ面の走を、その走の馬場状態（良・稍重・重・不良）で分ける。道悪＝稍重以上。今回の馬場状態は、発表（出馬表の馬場）があれば発表、無ければ予報のJRA基準。');
+  buf.writeln('- 馬場状態ごとの成績: 今回と同じ面の走を、その走の馬場状態（良・稍重・重・不良）で分ける。道悪＝稍重以上。今回の馬場状態は、JRAの発表（2章）が読めていればそれ、無ければ発表（出馬表の馬場）、それも無ければ予報のJRA基準。');  // [修正] JRA発表の取り込みと表示 Step5 (v.2026.12.19+26121905)
   buf.writeln('- 馬体重: 出馬表に値があるときだけ使う。全頭が無ければ「$aiTodayAllWeightsNotAnnouncedLabel」。好走時の体重の範囲は面を問わず全部の走。近い値は±${aiNearWeightKg}kg。調教後馬体重は扱わない。');
   buf.writeln('- 継続／乗り替わり: 今回の騎手と前走の騎手が同じ騎手か（集計_確定後と調教の2章と同じ判定）。かっこの中はこの騎手での騎乗回数（0なら「初騎乗」）。');
   buf.writeln();
@@ -414,11 +421,15 @@ void _writeAnnounced(
   TrackConditionRecord? latestTrack,
   String? going,
   String? weather,
+  List<String> jraLines,  // [追加] JRA発表の取り込みと表示 Step5 (v.2026.12.19+26121905)
 ) {
   buf.writeln(aiTodayHeading2);
   buf.writeln();
   buf.writeln('- 馬場状態（出馬表）: ${_announcedText(going)}');
   buf.writeln('- 天候（出馬表）: ${_announcedText(weather)}');
+  for (final line in jraLines) {
+    buf.writeln(line);
+  }
   final rows = _trackRows(main.isDirt);
   if (announced == null) {
     buf.writeln('- 発表の値: まだ保存されていない（レースの日〈${_isoDate(current.raceDate)}〉の測定がアプリに無い）');
@@ -515,6 +526,7 @@ void _writeAppliedRows(
   List<AiTodayTrackValue> turfValues,
   String? going,
   AiTodayForecast? forecast,
+  String? jraGoing,  // [追加] JRA発表の取り込みと表示 Step5 (v.2026.12.19+26121905)
 ) {
   buf.writeln(aiTodayHeading4);
   buf.writeln();
@@ -561,7 +573,7 @@ void _writeAppliedRows(
     }
     buf.writeln();
   }
-  final reasons = _badGoingReasons(going, forecast);
+  final reasons = _badGoingReasons(going, forecast, jraGoing);  // [修正] JRA発表の取り込みと表示 Step5 (v.2026.12.19+26121905)
   if (reasons.isNotEmpty) {
     buf.writeln('- 道悪の行も見る（${reasons.join('・')}）');
     buf.writeln();
@@ -697,15 +709,17 @@ void _writeGoingRecords(
   List<AiCushionRunner> runners,
   String? going,
   AiTodayForecast? forecast,
+  String? jraGoing,  // [追加] JRA発表の取り込みと表示 Step5 (v.2026.12.19+26121905)
 ) {
   buf.writeln(aiTodayHeading6);
   buf.writeln();
-  final announcedGoing = aiGoingLabelOf(going ?? '');
+  final jraGoingLabel = aiGoingLabelOf(jraGoing ?? '');
+  final announcedGoing = jraGoingLabel ?? aiGoingLabelOf(going ?? '');
   final forecastGoing = aiGoingLabelOf(forecast?.jraCondition ?? '');
   final String? target;
   if (announcedGoing != null) {
     target = announcedGoing;
-    buf.writeln('- 今回の馬場状態: $announcedGoing（出馬表の発表）');
+    buf.writeln('- 今回の馬場状態: $announcedGoing（${jraGoingLabel != null ? 'JRAの発表' : '出馬表の発表'}）');  // [修正] JRA発表の取り込みと表示 Step5 (v.2026.12.19+26121905)
   } else if (forecastGoing != null) {
     target = forecastGoing;
     buf.writeln('- 今回の馬場状態: 発表なし。予報のJRA基準は $forecastGoing${forecast?.jraLeaning ?? ''}');
