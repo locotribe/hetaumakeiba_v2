@@ -10,6 +10,10 @@ import 'package:hetaumakeiba_v2/services/server_run_status_service.dart';
 import 'package:hetaumakeiba_v2/widgets/custom_background.dart';
 import 'package:hetaumakeiba_v2/widgets/track_condition_card.dart';
 import 'package:hetaumakeiba_v2/logic/track_condition_active_filter.dart';
+// [追加] JRA発表の取り込みと表示 Step2: JRA の開催の情報を読み、各カードの下に折りたたみで出す (v.2026.12.19+26121902)
+import 'package:hetaumakeiba_v2/models/jra_baba_info_model.dart';
+import 'package:hetaumakeiba_v2/services/jra_baba_info_service.dart';
+import 'package:hetaumakeiba_v2/widgets/jra_meeting_info_panel.dart';
 
 // [修正] 馬場状態をカードリストで表示する専用ページ。開催ごとのトレンドグラフ対応のため保持データをMapに変更 (v.2026.7.28+26072809)
 class TrackConditionPage extends StatefulWidget {
@@ -25,6 +29,8 @@ class _TrackConditionPageState extends State<TrackConditionPage> {
   Map<String, List<TrackConditionRecord>> _meetingRecords = {};
   // [追加] 会場名をキーに、JRA のページの開催の回次（第N回）を持つ。公開待ちのカードに出す (v.2026.12.2+26120208)
   Map<String, int> _meetingKai = {};
+  // [追加] 会場名をキーに、保存してある JRA の開催の情報（その会場でいちばん新しい開催日のもの） (v.2026.12.19+26121902)
+  Map<String, JraBabaMeeting> _jraMeetings = {};
   bool _isSyncing = false;
   bool _needsCloudSync = false;
   String _lastUpdatedTime = "--:--";
@@ -37,6 +43,8 @@ class _TrackConditionPageState extends State<TrackConditionPage> {
     _checkAndAutoScrape();
     // [追加] サーバーの最後の実行は、馬場データの読み込みとは別に取得する (v.2026.10.24+26102405)
     _loadServerRunStatus();
+    // [追加] JRA の開催の情報を、保存してある分で先に出し、前回の取得から2時間以上たっていれば取り直す (v.2026.12.19+26121902)
+    _loadJraInfo();
   }
 
   Future<void> _checkAndAutoScrape() async {
@@ -156,6 +164,8 @@ class _TrackConditionPageState extends State<TrackConditionPage> {
 
       // [追加] 更新のたびにサーバーの最後の実行も取り直す (v.2026.10.24+26102405)
       _loadServerRunStatus();
+      // [追加] 更新のたびに JRA の開催の情報も取り直す（待たずに、取れたら差し替える） (v.2026.12.19+26121902)
+      _loadJraInfo(force: true);
       await loadData();
     } finally {
       if (mounted) {
@@ -165,6 +175,32 @@ class _TrackConditionPageState extends State<TrackConditionPage> {
         });
       }
     }
+  }
+
+  // [追加] 保存してある JRA の開催の情報を読み、会場名ごとに、いちばん新しい開催日のものを _jraMeetings に入れる。読んだ保存データの中身を返す (v.2026.12.19+26121902)
+  Future<JraBabaStoreData> _applyJraMeetings() async {
+    final JraBabaStoreData data = await JraBabaInfoService.loadAll();
+    final Map<String, JraBabaMeeting> latestByName = {};
+    for (final meeting in data.meetings.values) {
+      final JraBabaMeeting? current = latestByName[meeting.venueName];
+      if (current == null || meeting.raceDate.compareTo(current.raceDate) > 0) {
+        latestByName[meeting.venueName] = meeting;
+      }
+    }
+    if (mounted) setState(() => _jraMeetings = latestByName);
+    return data;
+  }
+
+  // [追加] JRA の開催の情報を表示する。保存してある分で先に出し、[force] のとき、または前回の取得から2時間以上たっているときは JRA から取り直して差し替える。失敗しても何も出さない（今までの表示のまま） (v.2026.12.19+26121902)
+  Future<void> _loadJraInfo({bool force = false}) async {
+    try {
+      final JraBabaStoreData data = await _applyJraMeetings();
+      final DateTime? last = data.lastFetchedAt;
+      final bool due = force || last == null || DateTime.now().difference(last).inHours >= 2;
+      if (!due) return;
+      final bool fetched = await JraBabaInfoService.refresh(force: force);
+      if (fetched) await _applyJraMeetings();
+    } catch (_) {}
   }
 
   // [追加] サーバー（GitHub Actions）の最後の実行を取得してヘッダーに出す (v.2026.10.24+26102405)
@@ -233,6 +269,19 @@ class _TrackConditionPageState extends State<TrackConditionPage> {
           ],
         ),
       ),
+    );
+  }
+
+  // [追加] カードの下に出す「開催の情報」。保存してある開催が、カードの開催（回次）と同じときだけ出す。無ければ null (v.2026.12.19+26121902)
+  Widget? _buildJraPanel(String courseName) {
+    final JraBabaMeeting? meeting = _jraMeetings[courseName];
+    if (meeting == null) return null;
+    final int kai = _meetingKai[courseName] ?? 0;
+    if (kai > 0 && meeting.kai != kai) return null;
+    return JraMeetingInfoPanel(
+      key: ValueKey('jra_$courseName'),
+      meeting: meeting,
+      today: DateTime.now(),
     );
   }
 
@@ -328,13 +377,20 @@ class _TrackConditionPageState extends State<TrackConditionPage> {
                     itemBuilder: (context, index) {
                       final courseName = courseNames[index];
                       final history = _meetingRecords[courseName]!;
-                      if (history.isEmpty) {
-                        return _buildPendingCard(courseName, _meetingKai[courseName] ?? 0);
-                      }
-                      return TrackConditionCard(
-                        key: ValueKey(courseName),
-                        meetingHistory: history,
-                        lastUpdatedTime: _lastUpdatedTime,
+                      // [修正] カードの下に JRA の開催の情報（折りたたみ）を足す。公開待ちのカードにも出す (v.2026.12.19+26121902)
+                      final Widget card = history.isEmpty
+                          ? _buildPendingCard(courseName, _meetingKai[courseName] ?? 0)
+                          : TrackConditionCard(
+                              key: ValueKey(courseName),
+                              meetingHistory: history,
+                              lastUpdatedTime: _lastUpdatedTime,
+                            );
+                      final Widget? jraPanel = _buildJraPanel(courseName);
+                      if (jraPanel == null) return card;
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [card, jraPanel],
                       );
                     },
                   );
