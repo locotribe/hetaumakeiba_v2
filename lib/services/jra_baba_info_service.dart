@@ -7,6 +7,8 @@ import 'dart:convert';
 import 'package:charset_converter/charset_converter.dart';
 import 'package:flutter/foundation.dart'; // debugPrint用
 import 'package:hetaumakeiba_v2/logic/jra_baba_info_parser.dart';
+// [追加] JRA発表の取り込みと表示 Step6: 当日の発表（JSON）の読み取りと、開催日の情報への足し込み (v.2026.12.19+26121906)
+import 'package:hetaumakeiba_v2/logic/jra_same_day_parser.dart';
 import 'package:hetaumakeiba_v2/models/jra_baba_info_model.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -24,6 +26,9 @@ class JraBabaInfoService {
   static const Duration _minInterval = Duration(minutes: 10);
   static const Duration _requestTimeout = Duration(seconds: 10);
   static const String _baseUrl = 'https://www.jra.go.jp/keiba/baba/';
+  // [追加] JRA発表の取り込みと表示 Step6: 当日の発表のデータ。ページの文字には前日の発表しか無く、当日の発表はページを開いたあとに JavaScript がここから取って書き込んでいる (v.2026.12.19+26121906)
+  static const String _sameDayUrl = 'https://www.jra.go.jp/JRADB/accessJ.html';
+  static const String _sameDayCname = 'pw01iwtS3/CD';
   static const List<String> _indexPages = [
     'index.html',
     'index2.html',
@@ -94,6 +99,20 @@ class JraBabaInfoService {
     }
   }
 
+  // [追加] JRA発表の取り込みと表示 Step6: 当日の発表のデータ（JSON の文字）を取る。取れなかったときは null (v.2026.12.19+26121906)
+  static Future<String?> _postSameDay() async {
+    try {
+      final resp = await http
+          .post(Uri.parse(_sameDayUrl), headers: _headers, body: {'CNAME': _sameDayCname})
+          .timeout(_requestTimeout);
+      if (resp.statusCode != 200) return null;
+      return await CharsetConverter.decode('Shift_JIS', resp.bodyBytes);
+    } catch (e) {
+      debugPrint('JraBabaInfoService._postSameDay Error: $e');
+      return null;
+    }
+  }
+
   /// JRA のページを取り、読めた分を保存する。前回の取得から10分未満なら何もしない（[force] なら取る）。
   /// 1つでも開催日の情報が読めて保存できたら true。取れなかった・失敗したときは false（前回の保存は消さない）。
   static Future<bool> refresh({bool force = false}) async {
@@ -112,8 +131,16 @@ class JraBabaInfoService {
         parsedPages.add(_ParsedIndexPage(meeting, parseJraBabaBlockId(body)));
       }
       if (parsedPages.isEmpty) return false;
+      // [追加] JRA発表の取り込みと表示 Step6: 当日の発表を取り、各ページの開催日の発表に足す（前日の発表も残す。足す発表の取得時刻は1ミリ秒あとにして、発表の並びで必ず最後になるようにする） (v.2026.12.19+26121906)
+      final sameDayJson = await _postSameDay();
+      final sameDayAt = now.add(const Duration(milliseconds: 1));
       for (final page in parsedPages) {
-        data = data.withMeeting(page.meeting);
+        data = data.withMeeting(addJraSameDaySnapshot(
+          page.meeting,
+          sameDayJson,
+          blockId: page.blockId,
+          fetchedAt: sameDayAt,
+        ));
       }
 
       final moistBody = await _fetch('$_baseUrl' '_data_moist.html?_=${now.millisecondsSinceEpoch}');
