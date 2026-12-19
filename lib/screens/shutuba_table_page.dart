@@ -16,6 +16,10 @@ import 'package:hetaumakeiba_v2/services/jma_weather_service.dart';
 import 'package:hetaumakeiba_v2/services/open_meteo_service.dart';
 // [追加] 馬場予測の天気材料の見直し Step3: 起点の測定から発走までの雨（アメダスの実測＋予報）を用意する (v.2026.11.18+26111803)
 import 'package:hetaumakeiba_v2/services/track_rain_service.dart';
+// [追加] JRA発表の取り込みと表示 Step4: レース情報タブの天候・馬場のタイルに出す JRA の馬場情報の取得と読み出し (v.2026.12.19+26121904)
+import 'package:hetaumakeiba_v2/logic/jra_going_tile.dart';
+import 'package:hetaumakeiba_v2/models/jra_baba_info_model.dart';
+import 'package:hetaumakeiba_v2/services/jra_baba_info_service.dart';
 import 'package:hetaumakeiba_v2/logic/analysis/horse_record_asof_filter.dart';
 // [追加] 前走と路線の部品 Step2: 前走騎手・前走馬体重の前走を共通の部品で決める (v.2026.10.16+26101606)
 import 'package:hetaumakeiba_v2/logic/previous_race.dart';
@@ -108,6 +112,8 @@ class _ShutubaTablePageState extends State<ShutubaTablePage> with SingleTickerPr
   Future<Map<String, dynamic>?>? _pinpointWeatherFuture;
   // [追加] 馬場予測の天気材料の見直し Step3: 馬場予測の材料（起点の測定と雨）。レース情報タブと展開シミュで共有する (v.2026.11.18+26111803)
   Future<TrackPredictionInputs>? _trackPredictionFuture;
+  // [追加] JRA発表の取り込みと表示 Step4: JRA の馬場情報（このレースの開催日の分）。レース情報タブの天候・馬場のタイルで使う (v.2026.12.19+26121904)
+  Future<JraBabaMeeting?>? _jraInfoFuture;
   TrackConditionRecord? _currentTrackRecord;
   TrackConditionRecord? _cachedPrevRecord;
 
@@ -237,7 +243,26 @@ class _ShutubaTablePageState extends State<ShutubaTablePage> with SingleTickerPr
         startTime: _predictionRaceData!.startTime,
         isLocked: isLocked,
       );
+      // [追加] JRA発表の取り込みと表示 Step4: 天候・馬場のタイルに出す JRA の馬場情報を用意する（出馬表を開いたとき・更新のとき） (v.2026.12.19+26121904)
+      _jraInfoFuture = _loadJraInfo(race: _predictionRaceData!, forceRefresh: forceRefresh);
     });
+  }
+
+  // [追加] JRA発表の取り込みと表示 Step4: このレースの開催日の JRA の馬場情報を用意する。レース日が今日から2日後までのときだけ JRA のページを取り直し（[forceRefresh] なら10分以内でも取る）、過去のレースなどは保存済みの値を読むだけ。JRA 以外の競馬場・日付が読めない・取れない・失敗のときは null（タイルは今までの表示のまま）。例外は出さない (v.2026.12.19+26121904)
+  Future<JraBabaMeeting?> _loadJraInfo({required PredictionRaceData race, required bool forceRefresh}) async {
+    if (race.raceId.length < 6) return null;
+    final venueCode = race.raceId.substring(4, 6);
+    if (!isJraVenueCode(venueCode)) return null;
+    final raceDateKey = jraRaceDateKey(race.raceDate);
+    if (raceDateKey == null) return null;
+    try {
+      if (shouldRefreshJra(raceDateKey, DateTime.now())) {
+        await JraBabaInfoService.refresh(force: forceRefresh);
+      }
+      return await JraBabaInfoService.loadMeeting(venueCode, raceDateKey);
+    } catch (_) {
+      return null;
+    }
   }
 
   // [追加] 馬場予測の天気材料の見直し Step3: 馬場予測の材料を用意する。起点やピンポイント天気が取れなくても、例外にせず取れた分で返す (v.2026.11.18+26111803)
@@ -1129,6 +1154,8 @@ class _ShutubaTablePageState extends State<ShutubaTablePage> with SingleTickerPr
                             predictionBaseFuture: _predictionBaseFuture,
                             // [追加] 馬場予測の天気材料の見直し Step3 (v.2026.11.18+26111803)
                             trackPredictionFuture: _trackPredictionFuture,
+                            // [追加] JRA発表の取り込みと表示 Step4: JRA の馬場情報を渡す (v.2026.12.19+26121904)
+                            jraInfoFuture: _jraInfoFuture,
                             isWeatherLocked: _isWeatherLocked(),
                             onRefreshWeather: () => _loadWeatherAndTrackData(forceRefresh: true),
                           ),

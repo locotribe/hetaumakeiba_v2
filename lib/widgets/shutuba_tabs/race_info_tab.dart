@@ -27,6 +27,9 @@ import 'package:hetaumakeiba_v2/utils/memo_csv_util.dart'; // [追加] AIファ�
 import 'package:hetaumakeiba_v2/logic/race_header_format.dart';
 import 'package:hetaumakeiba_v2/utils/track_constants.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+// [追加] JRA発表の取り込みと表示 Step4: 天候・馬場のタイルに出す JRA 発表（取り出しの関数と、保存の中身のモデル） (v.2026.12.19+26121904)
+import 'package:hetaumakeiba_v2/logic/jra_going_tile.dart';
+import 'package:hetaumakeiba_v2/models/jra_baba_info_model.dart';
 // [追加] レース情報ヘッダー整理 Step3: 風の分析の文から絵文字を外すため（保存済みの天気にも絵文字が残っている） (v.2026.10.15+26101511)
 import 'package:hetaumakeiba_v2/logic/ai_export/ai_weather_snapshot.dart' show aiStripEmoji;
 
@@ -45,6 +48,8 @@ class RaceInfoTabWidget extends StatefulWidget {
   final Future<TrackConditionRecord?>? predictionBaseFuture;
   // [追加] 馬場予測の天気材料の見直し Step3: 馬場予測の材料（起点の測定と雨。出馬表ページで1回だけ用意する） (v.2026.11.18+26111803)
   final Future<TrackPredictionInputs>? trackPredictionFuture;
+  // [追加] JRA発表の取り込みと表示 Step4: JRA の馬場情報（このレースの開催日の分。取れなければ null）。天候・馬場のタイルで使う (v.2026.12.19+26121904)
+  final Future<JraBabaMeeting?>? jraInfoFuture;
   final bool isWeatherLocked;
   final VoidCallback onRefreshWeather;
 
@@ -63,6 +68,8 @@ class RaceInfoTabWidget extends StatefulWidget {
     this.predictionBaseFuture,
     // [追加] 馬場予測の天気材料の見直し Step3 (v.2026.11.18+26111803)
     this.trackPredictionFuture,
+    // [追加] JRA発表の取り込みと表示 Step4 (v.2026.12.19+26121904)
+    this.jraInfoFuture,
     this.isWeatherLocked = true,
     required this.onRefreshWeather,
   });
@@ -441,8 +448,52 @@ class _RaceInfoTabWidgetState extends State<RaceInfoTabWidget> with AutomaticKee
     return going == '不明' ? null : going;
   }
 
-  // [追加] 馬場のタイル。発表があればその値、無ければ当日の計測の含水率から見込んだ馬場に「（含水率から）」を添える。どちらも無ければ「当日発表」 (v.2026.10.31+26103103)
+  // [追加] JRA発表の取り込みと表示 Step4: 馬場のタイル。JRA 発表（このレースの面の馬場状態。障害は芝）が読めていればそれを主に出し、小さい行に発表の時点・含水率から見込んだ馬場・予測の馬場を添える。JRA 発表が無いときは今までの表示 (v.2026.12.19+26121904)
   Widget _buildTrackConditionTile() {
+    return FutureBuilder<JraBabaMeeting?>(
+      future: widget.jraInfoFuture,
+      builder: (context, jraSnapshot) {
+        final jra = pickJraGoing(jraSnapshot.data, widget.predictionRaceData.trackType);
+        if (jra == null) return _buildTrackConditionTileWithoutJra();
+        return FutureBuilder<TrackConditionRecord?>(
+          future: widget.trackConditionFuture,
+          builder: (context, recordSnapshot) {
+            return FutureBuilder<TrackPredictionInputs>(
+              future: widget.trackPredictionFuture,
+              builder: (context, predictionSnapshot) {
+                return FutureBuilder<Map<String, dynamic>?>(
+                  future: widget.pinpointWeatherFuture,
+                  builder: (context, pinpointSnapshot) {
+                    final lines = <String>[jra.sourceLabel];
+                    final record = recordSnapshot.data;
+                    final estimated = record == null ? null : _estimateGoingFromMoisture(record);
+                    if (estimated != null) lines.add('含水率から $estimated');
+                    final inputs = predictionSnapshot.data;
+                    if (inputs != null) {
+                      final predicted = _analyzeTrackInsights(
+                        inputs.baseline,
+                        pinpointSnapshot.data?['raceTime'],
+                        inputs.rain,
+                      ).jraPrediction?.conditionText;
+                      if (predicted != null) lines.add('予測 $predicted');
+                    }
+                    return _buildInfoTile(
+                      label: '馬場',
+                      value: _buildAnnouncedValue(jra.value),
+                      sub: lines.join('\n'),
+                    );
+                  },
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
+  // [追加] 馬場のタイル。発表があればその値、無ければ当日の計測の含水率から見込んだ馬場に「（含水率から）」を添える。どちらも無ければ「当日発表」 (v.2026.10.31+26103103)
+  Widget _buildTrackConditionTileWithoutJra() {
     final announced = normalizeAnnouncedValue(widget.predictionRaceData.trackCondition);
     if (announced != null || widget.trackConditionFuture == null) {
       return _buildInfoTile(label: '馬場', value: _buildAnnouncedValue(announced));
@@ -460,8 +511,34 @@ class _RaceInfoTabWidgetState extends State<RaceInfoTabWidget> with AutomaticKee
     );
   }
 
-  // [追加] 天候のタイル。発表があればその値、無ければピンポイント詳細の発走時刻の予報の天気に「（予報）」を添える。どちらも無ければ「当日発表」 (v.2026.10.31+26103104)
+  // [追加] JRA発表の取り込みと表示 Step4: 天候のタイル。JRA 発表の天候が読めていればそれを主に出し、小さい行に発表の時点・発走時刻の予報の天気を添える。JRA 発表が無いときは今までの表示 (v.2026.12.19+26121904)
   Widget _buildWeatherTile() {
+    return FutureBuilder<JraBabaMeeting?>(
+      future: widget.jraInfoFuture,
+      builder: (context, jraSnapshot) {
+        final jra = pickJraWeather(jraSnapshot.data);
+        if (jra == null) return _buildWeatherTileWithoutJra();
+        return FutureBuilder<Map<String, dynamic>?>(
+          future: widget.pinpointWeatherFuture,
+          builder: (context, pinpointSnapshot) {
+            final raceTime = pinpointSnapshot.data?['raceTime'];
+            final lines = <String>[jra.sourceLabel];
+            if (raceTime != null) {
+              lines.add('予報 ${WeatherAnalyzer.getWeatherText(raceTime['weatherCode'] ?? 0)}');
+            }
+            return _buildInfoTile(
+              label: '天候',
+              value: _buildAnnouncedValue(jra.value),
+              sub: lines.join('\n'),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  // [追加] 天候のタイル。発表があればその値、無ければピンポイント詳細の発走時刻の予報の天気に「（予報）」を添える。どちらも無ければ「当日発表」 (v.2026.10.31+26103104)
+  Widget _buildWeatherTileWithoutJra() {
     final announced = normalizeAnnouncedValue(widget.predictionRaceData.weather);
     if (announced != null || widget.pinpointWeatherFuture == null) {
       return _buildInfoTile(label: '天候', value: _buildAnnouncedValue(announced));
